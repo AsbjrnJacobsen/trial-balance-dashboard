@@ -48,7 +48,7 @@ def _parse_args(argv):
     parser.add_argument(
         "--save-parsed",
         action="store_true",
-        help="Gem også alle rå celler i parsed_data.json til fejlsøgning (indeholder hele regnskabet)",
+        help="Gem også de indlæste rækker i parsed_data.json til fejlsøgning (indeholder regnskabets konti og beløb)",
     )
     return parser.parse_args(argv)
 
@@ -86,8 +86,17 @@ def _run_pipeline(args):
     else:
         parsed_data = parse_first_input_file(input_path)
 
+    excel_path = output_dir / "dashboards" / "regnskab_dashboard.xlsx"
+    if excel_path.resolve() == Path(parsed_data["source_file"]).resolve():
+        print(
+            f"FEJL: Excel-outputtet ville overskrive inputfilen '{excel_path}'. "
+            "Vælg en anden --output-dir, eller flyt filen.",
+            file=sys.stderr,
+        )
+        return 1
+
     if args.save_parsed:
-        # Opt-in: the dump holds every cell of the source file.
+        # Opt-in: the dump holds the accounts and amounts of the source file.
         parsed_output = save_parsed_data(parsed_data, output_dir / "parsed_data.json")
         print(f"Parsed data: {parsed_output}")
 
@@ -106,9 +115,7 @@ def _run_pipeline(args):
     mapped_data = build_financial_summary(normalized)
     report = build_report_model(normalized, mapped_data, checks)
 
-    dashboard_output = generate_dashboard(
-        normalized, mapped_data, output_dir / "dashboards" / "regnskab_dashboard.xlsx"
-    )
+    dashboard_output = generate_dashboard(normalized, mapped_data, excel_path)
     html_output = generate_html_dashboard(
         report, output_dir / "dashboards" / "regnskab_dashboard.html"
     )

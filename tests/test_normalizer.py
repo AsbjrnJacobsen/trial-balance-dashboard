@@ -63,6 +63,21 @@ def test_flat_export_is_rejected(parsed_flat):
         normalize_parsed_data(parsed_flat)
 
 
+@pytest.mark.parametrize("revenue, liabilities, message", [
+    (None, None, "kan ikke afgøres"),
+    (-1000.0, 500.0, "hver sin retning"),
+])
+def test_signs_are_never_guessed(revenue, liabilities, message):
+    parsed = {"accounts": [], "totals": [
+        {"row": 5, "name": "Omsætning i alt", "block": "resultat", "current_ytd": revenue},
+        {"row": 9, "name": "AKTIVER I ALT", "block": "aktiver", "current_ytd": 500.0},
+        {"row": 20, "name": "PASSIVER I ALT", "block": "passiver", "current_ytd": liabilities},
+    ]}
+
+    with pytest.raises(UnsupportedFormatError, match=message):
+        normalize_parsed_data(parsed)
+
+
 def test_natural_convention_is_left_untouched():
     parsed = {
         "totals": [

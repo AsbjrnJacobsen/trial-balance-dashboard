@@ -16,8 +16,8 @@ looks like a profit.
 
 ## Solution
 
-The tool reads a grouped export (`.xlsx`), turns the signs, recomputes the
-control totals in the file, and writes a page with key figures, charts and
+The tool reads a grouped export (`.xlsx`), turns the signs, checks the totals
+in the file against each other, and writes a page with key figures, charts and
 short explanations. If a check fails or cannot be run, the page says which one,
 and the program ends with exit code 2. An amount that is missing in the file is
 shown as "-", not as 0. A flat account list without total rows is rejected,
@@ -39,12 +39,15 @@ flowchart LR
 ```
 
 - Columns are found from the header rows, not from fixed positions. A file
-  without a recognised header row is rejected.
+  without a recognised header row or without year-to-date columns is rejected.
+- The signs are read from the revenue and liabilities totals. If they are
+  missing or disagree, the file is rejected.
 - Cost groups come from the file's own "... i alt" (total) rows. There is no
   hard-coded chart of accounts.
-- The checks are: the export's zero check, assets = debt + equity (and the
-  liabilities total, if the file has one), gross profit = revenue - direct
-  costs, and result = sum of all result accounts.
+- The checks are: the zero check saved in the file is 0, assets = debt + equity
+  (and the liabilities total, if the file has that row), gross profit =
+  revenue - direct costs, and result = sum of all result accounts. Only the
+  last one adds up accounts. The others compare totals the export has saved.
 
 ## How to run
 
@@ -77,8 +80,9 @@ python tools/export_pdf.py output/demo/dashboards/regnskab_dashboard.html
 **The output holds your accounts.** The HTML page and the PDF show the key
 figures, and the Excel file lists every account. `data/`, `output/` and all
 spreadsheets are in `.gitignore`, but an HTML or PDF file written to another
-folder with `--output-dir` is not. `--save-parsed` also saves every raw cell to
-`parsed_data.json` for debugging. It is off by default.
+folder with `--output-dir` is not. `--save-parsed` also saves the rows
+it has read, with accounts and amounts, to `parsed_data.json` for debugging. It
+is off by default.
 
 ## How it is tested
 
@@ -87,7 +91,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-Last run: 75 passed (Windows, Python 3.12).
+Last run: 82 passed (Windows, Python 3.12).
 
 - No spreadsheet is stored in the repository. The tests generate their files in
   a temporary folder from made-up amounts in `tools/sample_trial_balance.py`.
@@ -117,8 +121,12 @@ A GitHub Actions workflow is set up to run the tests and the demo on Python
   are left empty.
 - The control checks only cover the current year-to-date column, not last year
   or the single period.
+- A wrong amount on a balance sheet account is not found if the saved totals
+  still agree with each other.
 - Break-even is an estimate. It treats every cost after gross profit as fixed.
 - The PDF shows the amounts next to the bars, but not the axis labels.
+- The Excel control output does not show whether the checks passed. The page
+  and the exit code do.
 - The Excel control output repeats some of the text rules from the HTML report,
   so the two can drift apart if only one is changed.
 

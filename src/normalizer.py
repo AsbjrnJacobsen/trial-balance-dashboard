@@ -13,7 +13,8 @@ one that the rest of the pipeline can rely on:
 - Liabilities: positive = normal debt/equity
 
 The convention is detected per file from the signs of the revenue and the
-liabilities - never from assumptions about a certain bookkeeping program.
+liabilities - never from assumptions about a certain bookkeeping program. If the
+signs are missing or point in different directions, the file is rejected.
 """
 
 from lookup import REVENUE_TOTAL_NAMES, find_total as _find_total
@@ -32,29 +33,41 @@ def detect_sign_convention(parsed_data):
     """Work out the sign convention from the file's own figures.
 
     Returns (convention, reason). Credit-negative is recognised by a negative
-    revenue total and/or negative liabilities.
+    revenue total and/or negative liabilities. Raises UnsupportedFormatError if
+    neither can tell, or if they disagree: a guess can turn a loss into a profit.
     """
     totals = parsed_data.get("totals", [])
+    found = []
 
     revenue = _find_total(totals, *REVENUE_TOTAL_NAMES)
     if revenue is not None:
         value = revenue.get("current_ytd")
-        if value is not None and value != 0:
-            if value < 0:
-                return CONVENTION_CREDIT_NEGATIVE, f"'{revenue['name']}' er negativ ({value:,.2f})"
-            return CONVENTION_NATURAL, f"'{revenue['name']}' er positiv ({value:,.2f})"
+        if value:
+            convention = CONVENTION_CREDIT_NEGATIVE if value < 0 else CONVENTION_NATURAL
+            found.append((convention, f"'{revenue['name']}' er {'negativ' if value < 0 else 'positiv'} ({value:,.2f})"))
 
     liabilities = _find_total(totals, "passiver i alt")
     assets = _find_total(totals, "aktiver i alt")
     if liabilities is not None and assets is not None:
         liab_value = liabilities.get("current_ytd")
         asset_value = assets.get("current_ytd")
-        if liab_value and asset_value and asset_value > 0 > liab_value:
-            return CONVENTION_CREDIT_NEGATIVE, "aktiver er positive og passiver negative"
-        if liab_value and asset_value and asset_value > 0 and liab_value > 0:
-            return CONVENTION_NATURAL, "både aktiver og passiver er positive"
+        if liab_value and asset_value and asset_value > 0:
+            if liab_value < 0:
+                found.append((CONVENTION_CREDIT_NEGATIVE, "aktiver er positive og passiver negative"))
+            else:
+                found.append((CONVENTION_NATURAL, "både aktiver og passiver er positive"))
 
-    return CONVENTION_NATURAL, "kunne ikke afgøres sikkert - antager naturlige fortegn"
+    if not found:
+        raise UnsupportedFormatError(
+            "Fortegnene kan ikke afgøres, fordi der mangler beløb år til dato for både omsætning og "
+            "passiver (eller aktiver). Et gæt kunne vise et underskud som et overskud."
+        )
+    if len({convention for convention, _ in found}) > 1:
+        raise UnsupportedFormatError(
+            f"Fortegnene peger i hver sin retning: {found[0][1]}, men {found[1][1]}. "
+            "Et gæt kunne vise et underskud som et overskud."
+        )
+    return found[0]
 
 
 def _row_factor(row, convention, anchors):

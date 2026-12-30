@@ -39,10 +39,13 @@ def validate_normalized_data(normalized):
         row = _find_total(totals, *names)
         return row.get("current_ytd") if row else None
 
+    has_liabilities_row = _find_total(totals, "passiver i alt") is not None
+
     return [
         _check_zero(total("nulkontrol")),
         _check_balance(
-            total("aktiver i alt"), total("gæld i alt"), total("egenkapital i alt"), total("passiver i alt")
+            total("aktiver i alt"), total("gæld i alt"), total("egenkapital i alt"), total("passiver i alt"),
+            has_liabilities_row,
         ),
         _check_gross_profit(
             total(*REVENUE_TOTAL_NAMES), total(*DIRECT_COST_TOTAL_NAMES), total("dækningsbidrag")
@@ -63,10 +66,13 @@ def _check_zero(value):
     )
 
 
-def _check_balance(assets, debt, equity, liabilities):
+def _check_balance(assets, debt, equity, liabilities, has_liabilities_row):
     """2. Assets = debt + equity, and = the liabilities total if the file has one."""
-    if None in (assets, debt, equity):
-        return _not_run("Balance", {"Aktiver i alt": assets, "Gæld i alt": debt, "Egenkapital i alt": equity})
+    amounts = {"Aktiver i alt": assets, "Gæld i alt": debt, "Egenkapital i alt": equity}
+    if has_liabilities_row:
+        amounts["Passiver i alt"] = liabilities
+    if None in amounts.values():
+        return _not_run("Balance", amounts)
 
     expected = debt + equity
     if abs(assets - expected) > TOLERANCE:

@@ -7,20 +7,19 @@ AFTER_TAX_RESULT_NAMES = ("resultat efter skat", "periodens resultat efter skat"
 
 
 def normalize_name(text):
-    return str(text or "").lower().replace("\xa0", " ").strip()
+    return " ".join(str(text or "").lower().split())
 
 
 def find_total(totals, *search_texts):
-    """Find a total row by name. An exact match wins over a partial match."""
+    """Find a total row by its full name.
+
+    A partial match is never used: "Anden gæld i alt" contains "gæld i alt", so
+    it would stand in for the total debt when that row has no amounts."""
     for search_text in search_texts:
         needle = normalize_name(search_text)
 
         for item in totals:
             if normalize_name(item["name"]) == needle:
-                return item
-
-        for item in totals:
-            if needle in normalize_name(item["name"]):
                 return item
 
     return None

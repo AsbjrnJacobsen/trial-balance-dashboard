@@ -174,6 +174,64 @@ def test_result_check_is_not_run_when_accounts_lack_amounts(columns, run_edited)
     assert "konto 2120" in html and "konto 2130" in html
 
 
+def test_period_amounts_are_not_shown_as_year_to_date(tmp_path, capsys):
+    # April-June has revenue of 460,000 and the year to date 900,001. Without the
+    # year-to-date columns, all four checks passed on the quarter.
+    source = write_grouped(tmp_path / "period.xlsx")
+    workbook = load_workbook(source)
+    sheet = workbook.active
+    for merged in list(sheet.merged_cells.ranges):
+        sheet.unmerge_cells(str(merged))
+    sheet.delete_cols(YTD + 1, 2)
+    workbook.save(source)
+
+    assert run([str(source), "--output-dir", str(tmp_path / "out")]) == 1
+
+    assert "År til dato" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_group_total_never_stands_in_for_the_total_debt(run_edited):
+    # "Anden gæld i alt" (35,000) contains "gæld i alt".
+    exit_code, html, _ = run_edited(lambda rows: _clear(rows["GÆLD I ALT"]))
+
+    assert exit_code == 2
+    assert "Ikke udført - beløb mangler for &#x27;Gæld i alt&#x27;" in html
+    assert _card(html, "Gæld") == "-"
+
+
+def test_empty_liabilities_total_is_reported_as_not_run(run_edited):
+    def edit(rows):
+        rows["PASSIVER I ALT"][YTD].value = None
+
+    exit_code, html, _ = run_edited(edit)
+
+    assert exit_code == 2
+    assert "Kun delvist kontrolleret: 1 af 4" in html
+
+
+def test_net_credit_on_direct_costs_keeps_its_sign(run_edited):
+    # Last year ended with a net credit of 20,000, this year with a cost of 10,000. That is worse, not better.
+    def edit(rows):
+        rows["Direkte omkostninger i alt"][YTD].value = 10000
+        rows["Direkte omkostninger i alt"][YTD_PREVIOUS].value = -20000
+
+    _, html, workbook = run_edited(edit)
+
+    assert _comparison(html, "Udvikling ÅTD", "Direkte omkostninger") == ["Forværret", "10.000 kr.", "-20.000 kr."]
+    assert _excel_row(workbook, "Udvikling ÅTD", "Direkte omkostninger")[1:4] == (10000, -20000, 30000)
+
+
+def test_output_never_overwrites_the_input(tmp_path, capsys):
+    source = write_grouped(tmp_path / "dashboards" / "regnskab_dashboard.xlsx")
+    before = source.read_bytes()
+
+    assert run([str(source), "--output-dir", str(tmp_path)]) == 1
+
+    assert "overskrive inputfilen" in capsys.readouterr().err
+    assert source.read_bytes() == before
+
+
 def test_missing_direct_costs_are_not_read_as_zero(run_edited):
     # With direct costs read as 0, break-even would be 421,235.20 + 540,000.45 =
     # 961,235.65 instead of 1,053,088.00.

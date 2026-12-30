@@ -39,8 +39,10 @@ def _value(item, key="current_ytd"):
     return item.get(key)
 
 
-def _abs(value):
-    return None if value is None else abs(value)
+def _cost(value):
+    """A cost is a negative contribution. Shown as a positive amount, so a net credit
+    (more returned than bought) stays negative instead of looking like a cost."""
+    return None if value is None else 0.0 - value
 
 
 def _change(current, previous):
@@ -81,7 +83,7 @@ def _collect_groups(totals, revenue_total, result_total):
     """Find every group in the income statement between revenue and result.
 
     Returns (cost groups, other income groups) with signed amounts (costs are
-    negative) and absolute amounts for display.
+    negative) and amounts for display (a cost is positive in a cost group).
     """
     if result_total is None:
         return [], []
@@ -115,18 +117,14 @@ def _collect_groups(totals, revenue_total, result_total):
         if display_name.lower().endswith(" i alt"):
             display_name = display_name[: -len(" i alt")].strip()
 
-        group = {
-            "name": display_name,
-            "signed_current": current,
-            "signed_previous": previous,
-            "current_ytd": _abs(current),
-            "previous_ytd": _abs(previous),
-            "current_period": _abs(item.get("current_period")),
-            "previous_period": _abs(item.get("previous_period")),
-        }
-
         # Negative contribution = cost, positive = income (e.g. interest income).
-        if (current or 0) < 0 or (not current and (previous or 0) <= 0):
+        is_cost = (current or 0) < 0 or (not current and (previous or 0) <= 0)
+
+        group = {"name": display_name, "signed_current": current, "signed_previous": previous}
+        for key in ("current_ytd", "previous_ytd", "current_period", "previous_period"):
+            group[key] = _cost(item.get(key)) if is_cost else item.get(key)
+
+        if is_cost:
             expenses.append(group)
         else:
             other_income.append(group)
@@ -245,7 +243,7 @@ def build_financial_summary(normalized_data):
 
     comparison = [
         _comparison_item("Omsætning", revenue_current, revenue_previous),
-        _comparison_item("Direkte omkostninger", _abs(direct_current), _abs(direct_previous)),
+        _comparison_item("Direkte omkostninger", _cost(direct_current), _cost(direct_previous)),
         _comparison_item("Dækningsbidrag", gross_current, gross_previous),
         _comparison_item("Resultat efter skat", result_current, result_previous),
         _comparison_item("Gæld", debt_current, _value(debt_total, "previous_ytd")),
@@ -258,8 +256,8 @@ def build_financial_summary(normalized_data):
             "previous": _value(revenue_total, "previous_period"),
         },
         "Direkte omkostninger": {
-            "current": _abs(_value(direct_total, "current_period")),
-            "previous": _abs(_value(direct_total, "previous_period")),
+            "current": _cost(_value(direct_total, "current_period")),
+            "previous": _cost(_value(direct_total, "previous_period")),
         },
         "Dækningsbidrag": {
             "current": _value(gross_total, "current_period"),

@@ -190,12 +190,6 @@ def _map_columns(group_row, header_row):
         if role not in columns:
             columns[role] = {"index": index, "label": label}
 
-    # Exports with only one set of columns: use the period columns as YTD.
-    if "current_ytd" not in columns and "current_period" in columns:
-        columns["current_ytd"] = dict(columns["current_period"])
-    if "previous_ytd" not in columns and "previous_period" in columns:
-        columns["previous_ytd"] = dict(columns["previous_period"])
-
     return columns
 
 
@@ -334,6 +328,13 @@ def parse_excel_file(file_path):
 
             if section_name:
                 current_section = section_name
+
+    if "current_period" in columns and "current_ytd" not in columns:
+        # Period amounts under a year-to-date heading would pass every check.
+        raise UnreadableFileError(
+            f"'{file_path}' har kun beløb for perioden og ingen kolonne med 'År til dato'. "
+            "Eksportér saldobalancen med både periode og år til dato."
+        )
 
     if "current_ytd" not in columns:
         raise UnreadableFileError(
