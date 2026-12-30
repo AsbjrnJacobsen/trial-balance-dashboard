@@ -38,6 +38,11 @@ BLOCK_NAMES = {
 # Column roles known by the rest of the pipeline.
 COLUMN_ROLES = ("current_period", "previous_period", "current_ytd", "previous_ytd")
 
+# Everything a column heading may say. One with other words, such as "budget", holds other figures.
+_KNOWN_IN_HEADING = re.compile(
+    r"indeværende|året før|sidste|forrige|år til dato|perioden?|samme|i år|år|beløb|saldo|dkk|kr|[\W\d_]+"
+)
+
 
 def _clean_text(value):
     if value is None:
@@ -55,13 +60,13 @@ def _as_number(value):
         return float(value)
 
     if isinstance(value, str):
-        cleaned = "".join(value.split())
-        if re.fullmatch(r"-?(\d+|\d{1,3}(\.\d{3})+)(,\d+)?", cleaned):
-            return float(cleaned.replace(".", "").replace(",", "."))
+        cleaned = value.strip()
+        if re.fullmatch(r"-? ?(\d+|\d{1,3}(\.\d{3})+|\d{1,3}([ \xa0\u202f]\d{3})+)(,\d+)?", cleaned):
+            return float(re.sub(r"[.\s]", "", cleaned).replace(",", "."))
 
         # Looks like a number but is not a Danish one: "1234.50" would become 123,450.
-        # NaN makes _row_amounts refuse the file.
-        if re.fullmatch(r"[-+.,\d]*\d[-+.,\d]*|[-+]?(nan|inf|infinity)", cleaned, re.IGNORECASE):
+        # NaN makes parse_excel_file refuse the file.
+        if re.fullmatch(r"[-+.,\d\s]*\d[-+.,\d\s]*|[-+]?(nan|inf|infinity)", cleaned, re.IGNORECASE):
             return math.nan
 
     return None
@@ -94,7 +99,7 @@ def _is_total_row(name):
     lower_name = _normalize(name)
 
     return (
-        "i alt" in lower_name
+        re.search(r"\bi alt\b", lower_name) is not None  # not "Investering i alternativer"
         or lower_name in {
             "dækningsbidrag",
             "resultat før afskrivninger",
@@ -142,6 +147,11 @@ def _is_header_row(values):
     return first in {"nr.", "nr", "konto", "kontonr."} and second in {"navn", "tekst", "kontonavn"}
 
 
+def _is_group_row(values):
+    texts = [_normalize(value) for value in values[2:] if _clean_text(value)]
+    return bool(texts) and all(text in {"perioden", "år til dato"} for text in texts)
+
+
 def _map_columns(group_row, header_row):
     """Find the column indexes for current/previous period and year to date.
 
@@ -162,7 +172,7 @@ def _map_columns(group_row, header_row):
 
         normalized = _normalize(label)
 
-        if normalized in {"note", "noter"}:
+        if _KNOWN_IN_HEADING.sub("", f"{current_group or ''} {normalized}"):
             continue
 
         if "indeværende" in normalized or normalized.startswith("i år"):
@@ -176,25 +186,32 @@ def _map_columns(group_row, header_row):
         scope = "ytd" if "år til dato" in f"{current_group} {normalized}" else "period"
 
         role = f"{side}_{scope}"
-        if role not in columns:
-            columns[role] = {"index": index, "label": label}
+        if role in columns:
+            first, second = (get_column_letter(number + 1) for number in (columns[role]["index"], index))
+            raise UnreadableFileError(
+                f"Overskrifterne i kolonne {first} og {second} betyder det samme, og kolonnerne gættes ikke. "
+                "Der skal stå 'Perioden' over det ene sæt kolonner og 'År til dato' over det andet."
+            )
+        columns[role] = {"index": index, "label": label}
 
     return columns
 
 
 def _row_amounts(values, columns, row_index):
-    """Return the amount per column role for one row."""
+    """Return the amount per column role for one row. Refuse a cell that holds something else."""
     amounts = {}
 
     for role in COLUMN_ROLES:
         meta = columns.get(role)
-        value = None
-        if meta and meta["index"] < len(values):
-            value = _as_number(values[meta["index"]])
+        cell = values[meta["index"]] if meta and meta["index"] < len(values) else None
+        value = _as_number(cell)
+        if value is None and _clean_text(cell) not in {None, "-", "\u2013"} and any(map(_clean_text, values[:2])):
+            # Without a number or a name it is not an amount, but a heading or a page number.
+            value = math.nan
         if value is not None and not math.isfinite(value):
             # NaN compares as False with everything, so it would slip past the checks.
             raise UnreadableFileError(
-                f"Ugyldigt beløb '{values[meta['index']]}' i række {row_index}, "
+                f"Ugyldigt beløb '{cell}' i række {row_index}, "
                 f"kolonne {get_column_letter(meta['index'] + 1)}. Ret cellen, og prøv igen."
             )
         amounts[role] = value
@@ -240,7 +257,9 @@ def parse_excel_file(file_path):
     current_block = None
     period = None
     columns = {}
+    header = None
     previous_values = None
+    skipped_rows = []
 
     for row_index, row in enumerate(worksheet.iter_rows(values_only=True), start=1):
         values = list(row)
@@ -250,10 +269,19 @@ def parse_excel_file(file_path):
 
         if not columns and _is_header_row(values):
             columns = _map_columns(previous_values, values)
+            header = [_normalize(value) for value in values]
             previous_values = values
             continue
 
         previous_values = values
+
+        # Both heading rows can be repeated at the top of a new page.
+        if _is_header_row(values):
+            if columns and [_normalize(value) for value in values] != header:
+                raise UnreadableFileError(f"Række {row_index} har andre overskrifter end den første overskriftsrække.")
+            continue
+        if columns and _is_group_row(values):
+            continue
 
         amounts = _row_amounts(values, columns, row_index)
         amount_values = [amounts[role] for role in COLUMN_ROLES if amounts.get(role) is not None]
@@ -273,16 +301,17 @@ def parse_excel_file(file_path):
         account_no = _account_number(values[0]) if len(values) > 0 else None
         account_name = _clean_text(values[1]) if len(values) > 1 else None
 
-        if not account_no and account_name and amount_values and not _is_total_row(account_name):
-            # An account must not disappear because its number is unusual.
+        if columns and not _is_total_row(row_label):
+            # An account must not disappear because its number or name is unusual.
             number = _clean_text(values[0]) or ""
             if number.isdecimal():
                 account_no = number
-            elif re.search(r"\d", number) and not number.startswith("-"):
-                raise UnreadableFileError(
-                    f"Række {row_index} har beløb, men kontonummeret '{number}' kan ikke læses. "
-                    "Ret cellen, og prøv igen."
-                )
+            if amount_values and number and not (account_no and account_name):
+                problem = f"kontonummeret '{number}' kan ikke læses" if account_name else "kontonavn mangler"
+                raise UnreadableFileError(f"Række {row_index} har beløb, men {problem}. Ret cellen, og prøv igen.")
+            if amount_values and not number:
+                # An account without its number, or a subtotal with a name we do not know.
+                skipped_rows.append({"row": row_index, "name": account_name})
 
         # 1. Account rows first - account names can contain words such as
         #    "resultat", so total-row detection must not run before this. An
@@ -350,6 +379,7 @@ def parse_excel_file(file_path):
         "columns": columns,
         "accounts": accounts,
         "totals": totals,
+        "skipped_rows": skipped_rows,
         "raw_rows": raw_rows
     }
 

@@ -86,6 +86,14 @@ def _run_pipeline(args):
     else:
         parsed_data = parse_first_input_file(input_path)
 
+    for row in parsed_data["skipped_rows"]:
+        name = f"'{row['name']}'" if row["name"] else "(uden navn)"
+        print(
+            f"OBS: Række {row['row']} {name} har beløb, men intet kontonummer. "
+            "Den er ikke talt med. Er det en konto, så skriv nummeret, og prøv igen.",
+            file=sys.stderr,
+        )
+
     excel_path = output_dir / "dashboards" / "regnskab_dashboard.xlsx"
     if excel_path.resolve() == Path(parsed_data["source_file"]).resolve():
         print(
@@ -115,7 +123,7 @@ def _run_pipeline(args):
     mapped_data = build_financial_summary(normalized)
     report = build_report_model(normalized, mapped_data, checks)
 
-    dashboard_output = generate_dashboard(normalized, mapped_data, excel_path)
+    dashboard_output = generate_dashboard(normalized, mapped_data, report, excel_path)
     html_output = generate_html_dashboard(
         report, output_dir / "dashboards" / "regnskab_dashboard.html"
     )

@@ -66,12 +66,12 @@ def _build_periods(parsed_data):
     }
 
 
-def _build_assessment(result, safety_margin, equity, gross_profit, validation_ok):
+def _build_assessment(result, safety_margin, equity, gross_profit, validation_ok, problem):
     # validation_ok is None when some checks could not be run - that is not
     # the same as failed checks.
     if validation_ok is False:
         return (
-            "Kontroltjekkene af tallene fejlede, så vurderingen er usikker. "
+            f"Kontroltjekkene af tallene {problem}, så vurderingen er usikker. "
             "Bogholderen bør gennemgå kildefilen, før tallene bruges."
         )
 
@@ -103,7 +103,7 @@ def _build_assessment(result, safety_margin, equity, gross_profit, validation_ok
     return "Resultatet er cirka nul. Virksomheden ligger omkring sit nulpunkt."
 
 
-def _build_warnings(summary, mapped_data, validation_ok):
+def _build_warnings(summary, mapped_data, validation_ok, problem):
     result = summary.get("result")
     equity = summary.get("equity")
     safety_margin = summary.get("safety_margin")
@@ -119,7 +119,7 @@ def _build_warnings(summary, mapped_data, validation_ok):
     if validation_ok is False:
         warnings.append(_status(
             "OBS", "Datakvalitet",
-            "Et eller flere kontroltjek af tallene fejlede.",
+            f"Et eller flere kontroltjek af tallene {problem}.",
             "Er saldobalancen eksporteret komplet og med totaler?",
         ))
     elif validation_ok is None:
@@ -209,7 +209,23 @@ def _build_warnings(summary, mapped_data, validation_ok):
             "Bogholderen bør stadig kontrollere tallene.",
         ))
 
+    if validation_ok is False:
+        # Good news cannot be trusted when the figures do not add up.
+        warnings = [warning for warning in warnings if warning["level"] != "OK"]
+
     return warnings
+
+
+def _validation_headline(validation_ok, checks):
+    failed = sum(check.get("ok") is False for check in checks)
+    not_run = sum(check.get("ok") is None for check in checks)
+    if failed:
+        return f"ADVARSEL: {failed} af {len(checks)} kontroltjek fejlede. Tallene er usikre."
+    if checks and not_run == len(checks):
+        return f"ADVARSEL: Ingen af de {len(checks)} kontroltjek kunne udføres. Tallene er usikre."
+    if not_run:
+        return f"Kun delvist kontrolleret: {not_run} af {len(checks)} kontroltjek kunne ikke udføres."
+    return f"Alle {len(checks)} kontroltjek er bestået." if validation_ok else "Tallene er ikke kontrolleret."
 
 
 def build_report_model(normalized_data, mapped_data, validation_checks=None):
@@ -221,6 +237,7 @@ def build_report_model(normalized_data, mapped_data, validation_checks=None):
         validation_ok = False
     else:
         validation_ok = True if outcomes == {True} else None
+    problem = "fejlede" if False in outcomes else "kunne ikke udføres"
 
     raw_summary = mapped_data["summary"]
 
@@ -278,7 +295,8 @@ def build_report_model(normalized_data, mapped_data, validation_checks=None):
             {
                 "name": "Sikkerhedsmargin",
                 "value": summary["safety_margin"],
-                "color": "#16A34A" if (summary["safety_margin"] or 0) >= 0 else "#DC2626",
+                "color": "#6B7280" if validation_ok is False
+                else "#16A34A" if (summary["safety_margin"] or 0) >= 0 else "#DC2626",
             },
         ]
 
@@ -297,11 +315,13 @@ def build_report_model(normalized_data, mapped_data, validation_checks=None):
         "summary": summary,
         "assessment": _build_assessment(
             summary["result"], summary["safety_margin"], summary["equity"],
-            summary["gross_profit"], validation_ok,
+            summary["gross_profit"], validation_ok, problem,
         ),
-        "warnings": _build_warnings(summary, mapped_data, validation_ok),
+        "warnings": _build_warnings(summary, mapped_data, validation_ok, problem),
         "validation": {
             "ok": bool(validation_ok),
+            "failed": validation_ok is False,
+            "headline": _validation_headline(validation_ok, validation_checks),
             "checks": validation_checks,
         },
         "revenue_groups": mapped_data.get("revenue_groups", []),

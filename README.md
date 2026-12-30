@@ -20,7 +20,8 @@ The tool reads a grouped export (`.xlsx`), turns the signs, checks the totals
 in the file against each other, and writes a page with key figures, charts and
 short explanations. If a check fails or cannot be run, the page says which one,
 and the program ends with exit code 2. An amount that is missing in the file is
-shown as "-", not as 0. A flat account list without total rows is rejected,
+shown as "-", not as 0. When a check fails, both reports show the figures
+without calling them good or bad, or better or worse than last year. A flat account list without total rows is rejected,
 because it cannot be interpreted safely.
 
 The interface, the error messages and the account names are in Danish, because
@@ -36,13 +37,22 @@ flowchart LR
     E --> F
     F --> G[HTML dashboard]
     E --> H[Excel control output]
+    F --> H
 ```
 
 - Columns are found from the header rows, not from fixed positions. A file
-  without a recognised header row or without year-to-date columns is rejected.
-  So is an amount stored as text that is not in Danish format (1.234,50).
+  without a recognised header row or without year-to-date columns is rejected,
+  and so is one with two sets of them. A column whose heading has other words,
+  such as "budget", is ignored.
+- An amount stored as text must be in Danish format (1.234,50 or 1 234,50). An
+  empty cell or a dash is a missing amount. Any other text stops the program
+  with the row and column.
+- A row with amounts and an unreadable account number, or a number without a
+  name, also stops it. One without a number can be a subtotal with an unknown
+  name. It is left out with a message.
 - The signs are read from the revenue and liabilities totals. If they are
-  missing or disagree, the file is rejected.
+  missing or disagree, the file is rejected. So is one where it cannot be seen
+  where the assets start and end.
 - Cost groups come from the file's own "... i alt" (total) rows. There is no
   hard-coded chart of accounts.
 - The checks are: the zero check saved in the file is 0, assets = debt + equity
@@ -79,11 +89,10 @@ python tools/export_pdf.py output/demo/dashboards/regnskab_dashboard.html
 ```
 
 **The output holds your accounts.** The HTML page and the PDF show the key
-figures, and the Excel file lists every account. `data/`, `output/` and all
-spreadsheets are in `.gitignore`, but an HTML or PDF file written to another
-folder with `--output-dir` is not. `--save-parsed` also saves the rows
-it has read, with accounts and amounts, to `parsed_data.json` for debugging. It
-is off by default.
+figures, and the Excel file lists every account. Spreadsheets, `data/`,
+`output/` and the names of the output files are in `.gitignore`. `--save-parsed`
+also saves the rows it has read, with accounts, amounts and notes, to
+`parsed_data.json` for debugging. It is off by default.
 
 ## How it is tested
 
@@ -92,7 +101,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-Last run: 88 passed (Windows, Python 3.12).
+Last run: 126 passed (Python 3.12 on Windows, 3.11 and 3.13 on Linux).
 
 - No spreadsheet is stored in the repository. The tests generate their files in
   a temporary folder from made-up amounts in `tools/sample_trial_balance.py`.
@@ -104,7 +113,7 @@ Last run: 88 passed (Windows, Python 3.12).
   that every other figure is either unchanged or shown as missing.
 
 A GitHub Actions workflow is set up to run the tests and the demo on Python
-3.11-3.13. It has not run on GitHub yet; the same steps pass locally on 3.12.
+3.11-3.13. It has not run on GitHub yet.
 
 ## Known limitations
 
@@ -126,10 +135,6 @@ A GitHub Actions workflow is set up to run the tests and the demo on Python
   still agree with each other.
 - Break-even is an estimate. It treats every cost after gross profit as fixed.
 - The PDF shows the amounts next to the bars, but not the axis labels.
-- The Excel control output does not show whether the checks passed. The page
-  and the exit code do.
-- The Excel control output repeats some of the text rules from the HTML report,
-  so the two can drift apart if only one is changed.
 
 ## How it was made
 

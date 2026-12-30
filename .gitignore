@@ -1,11 +1,15 @@
 # Never commit spreadsheets or generated output: they may hold real accounts.
-*.xlsx
-*.xls
+*.xls*
+*.ods
 *.csv
 data/
 output/
+# With --output-dir they can be written anywhere.
+regnskab_dashboard.*
+parsed_data.json
 
 .env
+.env.*
 .venv/
 __pycache__/
 *.pyc

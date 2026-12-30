@@ -5,17 +5,19 @@ expected.py; new sums are shown next to the test.
 """
 
 import copy
+import itertools
 import re
 
 import pytest
 from openpyxl import load_workbook
 
 import main as main_module
-from dashboard_generator import generate_dashboard
+from dashboard_generator import POSITIVE_COLOR, generate_dashboard
+from excel_parser import parse_excel_file
 from financial_mapper import build_financial_summary
 from html_dashboard_generator import generate_html_dashboard
 from main import run
-from normalizer import normalize_parsed_data
+from normalizer import UnsupportedFormatError, normalize_parsed_data
 from report_model import build_report_model
 from sample_trial_balance import write_grouped
 from tests import expected
@@ -211,15 +213,11 @@ def test_empty_liabilities_total_is_reported_as_not_run(run_edited):
 
 
 def test_net_credit_on_direct_costs_keeps_its_sign(run_edited):
-    # Last year ended with a net credit of 20,000, this year with a cost of 10,000. That is worse, not better.
-    def edit(rows):
-        rows["Direkte omkostninger i alt"][YTD].value = 10000
-        rows["Direkte omkostninger i alt"][YTD_PREVIOUS].value = -20000
+    # Last year ended with a net credit of 20,000, this year with a cost of 540,000.45. That is worse, not better.
+    _, html, workbook = run_edited(_set("Direkte omkostninger i alt", YTD_PREVIOUS, -20000))
 
-    _, html, workbook = run_edited(edit)
-
-    assert _comparison(html, "Udvikling ÅTD", "Direkte omkostninger") == ["Forværret", "10.000 kr.", "-20.000 kr."]
-    assert _excel_row(workbook, "Udvikling ÅTD", "Direkte omkostninger")[1:4] == (10000, -20000, 30000)
+    assert _comparison(html, "Udvikling ÅTD", "Direkte omkostninger") == ["Forværret", "540.000 kr.", "-20.000 kr."]
+    assert _excel_row(workbook, "Udvikling ÅTD", "Direkte omkostninger")[1:4] == (540000.45, -20000, 560000.45)
 
 
 def test_output_never_overwrites_the_input(tmp_path, capsys):
@@ -325,6 +323,254 @@ def test_an_account_with_a_short_number_does_not_disappear(edited_file, tmp_path
     assert "kontonummeret '43-A'" in capsys.readouterr().err
 
 
+@pytest.fixture
+def refused(edited_file, tmp_path, capsys):
+    """Change the export and run it. It must be refused without any output. Returns the error text."""
+
+    def _run(edit):
+        assert run([str(edited_file(edit)), "--output-dir", str(tmp_path / "out")]) == 1
+        assert not (tmp_path / "out").exists()
+        return capsys.readouterr().err
+
+    return _run
+
+
+def _set(name, column, value):
+    def edit(rows):
+        rows[name][column].value = value
+
+    return edit
+
+
+def test_two_pairs_of_year_to_date_columns_are_refused(refused):
+    # The first pair was used: revenue 460,000 (the quarter) instead of 900,001, with all checks passed.
+    err = refused(lambda rows: rows["Navn"][0].parent.__setitem__("C5", "År til dato"))
+
+    assert "kolonne C og E" in err
+
+
+def test_budget_columns_are_not_read_as_actual_figures(run_edited):
+    def edit(rows):
+        sheet = rows["Navn"][0].parent
+        sheet["C5"].value = "Budget år til dato"
+
+    exit_code, html, _ = run_edited(edit)
+
+    assert exit_code == 0
+    assert _card(html, "Omsætning") == "900.001 kr."
+
+
+def test_a_forecast_is_not_read_as_actual_figures(refused):
+    def edit(rows):
+        sheet = rows["Navn"][0].parent
+        sheet["C5"].value, sheet["E5"].value = "Prognose år til dato", "Budget år til dato"
+
+    assert "kolonnerne gættes ikke" in refused(edit)
+
+
+def _new_page(rows):
+    """Repeat the two heading rows above "Debitorer". Returns the second one."""
+    sheet = rows["Debitorer"][0].parent
+    sheet.insert_rows(rows["Debitorer"][0].row, 2)
+    first = rows["Debitorer"][0].row - 2
+    for column, text in {2: "Side 2", 3: "Perioden", 5: "År til dato"}.items():
+        sheet.cell(first, column).value = text
+    for column in range(1, 8):
+        sheet.cell(first + 1, column).value = sheet.cell(6, column).value
+    return sheet[first + 1]
+
+
+def test_headings_repeated_on_a_new_page_are_skipped(run_edited):
+    exit_code, html, _ = run_edited(_new_page)
+
+    assert exit_code == 0
+    assert _card(html, "Omsætning") == "900.001 kr."
+
+
+def test_other_headings_on_a_new_page_are_refused(refused):
+    assert "andre overskrifter" in refused(lambda rows: setattr(_new_page(rows)[5], "value", "Budget"))
+
+
+def _alternative_investment(number):
+    def edit(rows):
+        rows["Debitorer"][0].value, rows["Debitorer"][1].value = number, "Investering i alternative aktiver"
+
+    return edit
+
+
+def test_i_alt_inside_a_word_is_not_a_total(run_edited):
+    exit_code, _, workbook = run_edited(_alternative_investment(42))
+
+    assert exit_code == 0
+    assert any(row[3] == "Investering i alternative aktiver" for row in workbook["Kontolinjer"].iter_rows(values_only=True))
+
+
+def test_an_unreadable_number_is_refused_also_when_the_name_looks_like_a_total(refused):
+    assert "'ABC'" in refused(_alternative_investment("ABC"))
+
+
+@pytest.mark.parametrize("column, value, message", [
+    (0, "ABC", "kontonummeret 'ABC'"),
+    (0, -4320, "kontonummeret '-4320'"),
+    (1, None, "kontonavn"),
+])
+def test_an_account_that_cannot_be_read_is_never_left_out(column, value, message, refused):
+    # All four checks compare totals, so they passed without the account.
+    assert message in refused(_set("Debitorer", column, value))
+
+
+def test_a_row_without_an_account_number_is_mentioned(run_edited, capsys):
+    # It can be an account or a subtotal with an unknown name, so the file is still read.
+    assert run_edited(_set("Debitorer", 0, None))[0] == 0
+
+    assert "'Debitorer' har beløb, men intet kontonummer" in capsys.readouterr().err
+
+    def without_a_name(rows):
+        rows["Debitorer"][0].value = rows["Debitorer"][1].value = None
+
+    assert run_edited(without_a_name)[0] == 0
+    assert "Række 85 (uden navn) har beløb" in capsys.readouterr().err
+
+
+def test_a_short_account_number_without_amounts_is_a_gap_and_not_a_heading(run_edited):
+    def edit(rows):
+        rows["Pension"][0].value = 21
+        for cell in rows["Pension"][2:6]:
+            cell.value = None
+
+    exit_code, html, _ = run_edited(edit)
+
+    assert exit_code == 2
+    assert "konto 21" in html
+
+
+@pytest.mark.parametrize("text", ["220000 kr.", "(220000)", "22 0000", "220\n000", "1.220 000", "#REF!", "ukendt"])
+def test_text_that_is_not_an_amount_is_not_read_as_missing(text, refused):
+    # The wages are in none of the four checks, so they passed.
+    assert f"Ugyldigt beløb '{text}'" in refused(_set("Lønninger i alt", YTD, text))
+
+
+@pytest.mark.parametrize("text", ["220 000", "220.000,00", " 220000 "])
+def test_amounts_with_grouped_thousands_are_read(text, run_edited):
+    exit_code, html, _ = run_edited(_set("Lønninger i alt", YTD, text))
+
+    assert (exit_code, html) == run_edited(lambda rows: None)[:2]
+
+
+@pytest.mark.parametrize("text", ["-", " ", "\xa0"])
+def test_a_dash_or_a_space_is_a_missing_amount(text, run_edited):
+    exit_code, html, _ = run_edited(_set("PASSIVER I ALT", YTD, text))
+
+    assert exit_code == 2
+    assert "Kun delvist kontrolleret: 1 af 4" in html
+
+
+def test_no_good_news_when_a_check_failed(run_edited):
+    # The accounts still give a loss of 61,234.90, so the result check fails.
+    def edit(rows):
+        rows["RESULTAT EFTER SKAT"][YTD].value *= -1
+
+    exit_code, html, workbook = run_edited(edit)
+
+    assert exit_code == 2
+    assert "Tallene er usikre" in html
+    assert "Virksomheden tjener penge" not in html
+    assert "Virksomheden har overskud" not in html
+    assert ">OK<" not in html
+    texts = [str(cell) for name in ("Kundeoverblik", "OBS-punkter")
+             for row in workbook[name].iter_rows(values_only=True) for cell in row if cell]
+    assert "OK" not in texts
+    assert not any("har overskud" in text for text in texts)
+    assert "1 af 4 kontroltjek fejlede" in str(workbook["Kundeoverblik"]["A3"].value)
+
+    # Nor in the colours, the comparisons with last year and the text under the charts.
+    body = html.split("</style>")[1]
+    assert not re.search(r'class="([^"]* )?(good|positive)[ "]', body)
+    assert "Forbedret" not in body and "har tjent" not in body and "over den beregnede" not in body
+    # In "Omsætning" green is the colour of a category.
+    cells = [cell for sheet in workbook if sheet.title != "Omsætning" for row in sheet.iter_rows() for cell in row]
+    assert not any(cell.value == "Forbedret" or cell.fill.fgColor.rgb == f"00{POSITIVE_COLOR}" for cell in cells)
+
+
+def test_checks_that_could_not_be_run_are_not_called_failed(parsed_grouped):
+    data = normalize_parsed_data(parsed_grouped)
+    checks = [{"name": f"Check {number}", "ok": None, "detail": ""} for number in range(4)]
+    report = build_report_model(data, build_financial_summary(data), checks)
+
+    texts = [report["validation"]["headline"], report["assessment"], *(w["message"] for w in report["warnings"])]
+    assert not any("fejlede" in text for text in texts), texts
+    assert "Ingen af de 4 kontroltjek kunne udføres" in report["validation"]["headline"]
+    assert not any(warning["level"] == "OK" for warning in report["warnings"])
+
+
+def test_excel_says_whether_the_figures_were_checked(run_edited):
+    assert "Alle 4 kontroltjek er bestået" in run_edited(lambda rows: None)[2]["Kundeoverblik"]["A3"].value
+
+    _, _, workbook = run_edited(lambda rows: _clear(rows["Nulkontrol"]))
+    assert "1 af 4 kontroltjek kunne ikke udføres" in workbook["Kundeoverblik"]["A3"].value
+
+
+def test_excel_and_the_page_give_the_same_warnings(run_edited):
+    _, html, workbook = run_edited(lambda rows: None)
+
+    rows = list(workbook["OBS-punkter"].iter_rows(min_row=5, values_only=True))
+    assert len(rows) == html.count('<span class="badge')
+    assert all(row[2] in html for row in rows)
+
+
+@pytest.mark.parametrize("headings", [["PASSIVER"], ["AKTIVER", "PASSIVER"], ["RESULTATOPGØRELSE", "AKTIVER", "PASSIVER"]])
+def test_result_in_the_equity_is_not_used_when_headings_are_missing(headings, run_edited):
+    def edit(rows):
+        for name in ["RESULTAT EFTER SKAT", *headings]:
+            _clear(rows[name])
+
+    exit_code, html, _ = run_edited(edit)
+
+    assert exit_code == 2
+    assert _card(html, "Resultat efter skat") == "-"
+
+
+@pytest.mark.parametrize("missing", [
+    ["AKTIVER"],
+    ["PASSIVER"],
+    ["RESULTATOPGØRELSE", "RESULTAT EFTER SKAT", "Resultat før skat"],
+])
+def test_signs_are_right_without_a_heading_or_the_result(missing, run_edited):
+    exit_code, html, workbook = run_edited(lambda rows: [_clear(rows[name]) for name in missing])
+
+    assert _card(html, "Omsætning") == "900.001 kr."
+    accounts = {row[3]: row for row in workbook["Kontolinjer"].iter_rows(values_only=True)}
+    assert 42500.10 in accounts["Debitorer"] and 620000 in accounts["Salg af cykler"]
+    assert 130000 in accounts["Overført resultat primo"]
+
+
+@pytest.mark.parametrize("missing", [
+    ["AKTIVER", "RESULTAT EFTER SKAT", "Resultat før skat"],
+    ["PASSIVER", "AKTIVER I ALT"],  # the negative equity was shown as a positive one
+])
+def test_a_file_where_the_assets_cannot_be_found_is_refused(missing, refused):
+    assert "Fortegnene" in refused(lambda rows: [_clear(rows[name]) for name in missing])
+
+
+def test_missing_rows_never_turn_a_sign(edited_file):
+    """Every combination of the rows that show where a block starts or ends."""
+    def read(missing):
+        data = normalize_parsed_data(parse_excel_file(edited_file(lambda rows: [_clear(rows[name]) for name in missing])))
+        summary = build_report_model(data, build_financial_summary(data))["summary"]
+        return summary, {account["account_no"]: account["current_ytd"] for account in data["accounts"]}
+
+    names = ["RESULTATOPGØRELSE", "AKTIVER", "AKTIVER I ALT", "PASSIVER", "RESULTAT EFTER SKAT"]
+    right_summary, right_accounts = read([])
+    for count in range(1, len(names) + 1):
+        for missing in itertools.combinations(names, count):
+            try:
+                summary, accounts = read(missing)
+            except UnsupportedFormatError:
+                continue
+            assert accounts == right_accounts, missing
+            assert all(value in (None, right_summary[name]) for name, value in summary.items()), missing
+
+
 @pytest.mark.parametrize("text", ["NaN", "inf"])
 def test_amount_that_is_not_a_finite_number_is_rejected(text, edited_file, tmp_path, capsys):
     def edit(rows):
@@ -406,4 +652,4 @@ def test_a_missing_total_never_changes_another_figure(column, parsed_grouped, re
 
         generate_html_dashboard(report, tmp_path / "dashboard.html")
         if column.endswith("ytd"):  # the slowest step
-            generate_dashboard(normalized, mapped, tmp_path / "dashboard.xlsx")
+            generate_dashboard(normalized, mapped, report, tmp_path / "dashboard.xlsx")

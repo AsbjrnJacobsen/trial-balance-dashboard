@@ -17,7 +17,7 @@ liabilities - never from assumptions about a certain bookkeeping program. If the
 signs are missing or point in different directions, the file is rejected.
 """
 
-from lookup import REVENUE_TOTAL_NAMES, find_total as _find_total
+from lookup import REVENUE_TOTAL_NAMES, find_result, find_total as _find_total
 
 VALUE_KEYS = ("current_period", "previous_period", "current_ytd", "previous_ytd")
 
@@ -70,28 +70,25 @@ def detect_sign_convention(parsed_data):
     return found[0]
 
 
-def _row_factor(row, convention, anchors):
-    if convention != CONVENTION_CREDIT_NEGATIVE:
-        return 1.0
+def _asset_test(totals):
+    """Return a function that tells whether a row is an asset, also when a heading is missing."""
+    assets = _find_total(totals, "aktiver i alt")
+    if assets is None:
+        # Without the PASSIVER heading too, a negative equity would be shown as a positive one.
+        raise UnsupportedFormatError(
+            "Fortegnene kan ikke afgøres, fordi rækken 'AKTIVER I ALT' mangler. "
+            "Så kan det ikke ses, hvor aktiverne slutter."
+        )
+    if assets.get("block") == "aktiver":
+        return lambda row: row.get("block") == "aktiver" and row["row"] <= assets["row"]
 
-    block = row.get("block")
-
-    if block == "resultat":
-        return -1.0
-    if block == "aktiver":
-        return 1.0
-    if block == "passiver":
-        return -1.0
-
-    # Fallback for exports without block headings: use the position of the
-    # total rows as anchors.
-    row_no = row.get("row", 0)
-
-    if anchors["result_row"] is not None and row_no <= anchors["result_row"]:
-        return -1.0
-    if anchors["assets_row"] is not None and row_no <= anchors["assets_row"]:
-        return 1.0
-    return -1.0
+    result = find_result(totals) or _find_total(totals, "resultat før skat")
+    if result is None:
+        raise UnsupportedFormatError(
+            "Fortegnene kan ikke afgøres, fordi både overskriften 'AKTIVER' og resultatet mangler. "
+            "Så kan det ikke ses, hvor resultatopgørelsen slutter."
+        )
+    return lambda row: result["row"] < row["row"] <= assets["row"]
 
 
 def _copy_with_factor(row, factor):
@@ -122,21 +119,18 @@ def normalize_parsed_data(parsed_data):
 
     convention, reason = detect_sign_convention(parsed_data)
 
-    result_total = _find_total(totals, "resultat efter skat", "periodens resultat efter skat", "resultat før skat")
-    assets_total = _find_total(totals, "aktiver i alt")
-
-    anchors = {
-        "result_row": result_total["row"] if result_total else None,
-        "assets_row": assets_total["row"] if assets_total else None,
-    }
+    if convention == CONVENTION_NATURAL:
+        keeps_sign = lambda row: True
+    else:
+        keeps_sign = _asset_test(totals)
 
     normalized = dict(parsed_data)
     normalized["accounts"] = [
-        _copy_with_factor(row, _row_factor(row, convention, anchors))
+        _copy_with_factor(row, 1.0 if keeps_sign(row) else -1.0)
         for row in parsed_data.get("accounts", [])
     ]
     normalized["totals"] = [
-        _copy_with_factor(row, _row_factor(row, convention, anchors))
+        _copy_with_factor(row, 1.0 if keeps_sign(row) else -1.0)
         for row in parsed_data.get("totals", [])
     ]
     normalized["sign_convention"] = {

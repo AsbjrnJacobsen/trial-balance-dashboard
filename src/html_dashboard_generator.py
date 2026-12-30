@@ -204,6 +204,10 @@ def _signed_bar(value, color, max_abs, has_negative):
     """
 
 
+# Shown instead of "Forbedret" and "Forværret" when a check of the figures failed.
+UNCERTAIN = {"text": "Usikkert", "class": "neutral"}
+
+
 def _comparison_status(name, current, previous):
     if current is None or previous is None:
         return {"text": "Ingen sammenligning", "class": "neutral"}
@@ -287,8 +291,8 @@ def _validation_banner(report):
 
     if not failed:
         return f"""
-        <div class="validation-banner partial">
-            <strong>Kun delvist kontrolleret: {len(not_run)} af {len(checks)} kontroltjek kunne ikke udføres.</strong>
+        <div class="validation-banner {"bad" if validation["failed"] else "partial"}">
+            <strong>{_escape(validation["headline"])}</strong>
             <ul>{items}</ul>
         </div>
         """
@@ -308,6 +312,13 @@ def _executive_items(report):
     obs_warnings = [warning for warning in warnings if warning.get("level") == "OBS"]
 
     items = []
+
+    if (report.get("validation") or {}).get("failed"):
+        return [{
+            "title": "Tallene er usikre",
+            "text": report["assessment"],
+            "class": "bad",
+        }]
 
     if summary["result"] is not None and summary["result"] > 0:
         items.append({
@@ -508,13 +519,13 @@ def _comparison_takeaway(title, rows):
 
 
 
-def _single_bar_chart(title, rows):
+def _single_bar_chart(title, rows, uncertain=False):
     values = [row["value"] or 0 for row in rows]
     max_abs = max([abs(v) for v in values] or [1])
     has_negative = any(v < 0 for v in values)
 
     explanation_html = _chart_explanation(title)
-    takeaway_html = _chart_takeaway(title, rows)
+    takeaway_html = "" if uncertain else _chart_takeaway(title, rows)
 
     parts = [f"""
     <section class="section">
@@ -548,7 +559,7 @@ def _single_bar_chart(title, rows):
     return "\n".join(parts)
 
 
-def _comparison_bar_chart(title, rows, current_label, previous_label):
+def _comparison_bar_chart(title, rows, current_label, previous_label, uncertain=False):
     all_values = []
 
     for row in rows:
@@ -559,7 +570,7 @@ def _comparison_bar_chart(title, rows, current_label, previous_label):
     has_negative = any(v < 0 for v in all_values)
     legend_html = _comparison_legend(rows, previous_label)
     explanation_html = _chart_explanation(title)
-    takeaway_html = _comparison_takeaway(title, rows)
+    takeaway_html = "" if uncertain else _comparison_takeaway(title, rows)
 
     parts = [f"""
     <section class="section">
@@ -581,7 +592,7 @@ def _comparison_bar_chart(title, rows, current_label, previous_label):
         current = row.get("current")
         previous = row.get("previous")
         color = row.get("color") or COLORS[index % len(COLORS)]
-        status = _comparison_status(name, current, previous)
+        status = UNCERTAIN if uncertain else _comparison_status(name, current, previous)
 
         parts.append(f"""
         <div class="comparison-group chart-card" style="--category-color: {color};">
@@ -714,12 +725,17 @@ def generate_html_dashboard(report, output_path="output/dashboards/regnskab_dash
     summary = report["summary"]
     periods = (report.get("meta", {}).get("periods") or {})
 
-    result_class = _sign_class(summary["result"])
-    safety_class = _sign_class(summary["safety_margin"])
-    equity_class = _sign_class(summary["equity"])
+    # Figures that failed a check are shown without judging them.
+    uncertain = report["validation"]["failed"]
+
+    result_class, safety_class, equity_class = (
+        "" if uncertain else _sign_class(summary[name]) for name in ("result", "safety_margin", "equity")
+    )
 
     if summary["result"] is None:
         result_description = "Tallet mangler i saldobalancen."
+    elif uncertain:
+        result_description = "Bundlinjen. Tallet er usikkert, se advarslen øverst."
     elif summary["result"] >= 0:
         result_description = "Bundlinjen: det virksomheden har tjent efter alle omkostninger."
     else:
@@ -727,7 +743,7 @@ def generate_html_dashboard(report, output_path="output/dashboards/regnskab_dash
 
     break_even_section = ""
     if report.get("break_even_rows"):
-        break_even_section = _single_bar_chart("Nulpunktsomsætning", report["break_even_rows"])
+        break_even_section = _single_bar_chart("Nulpunktsomsætning", report["break_even_rows"], uncertain)
 
     balance_section = ""
     if report.get("balance_rows"):
@@ -782,6 +798,7 @@ def generate_html_dashboard(report, output_path="output/dashboards/regnskab_dash
             report["development_rows"],
             _period_label(periods, "ytd", "I år"),
             _period_label(periods, "ytd_previous", "Sidste år"),
+            uncertain,
         )}
 
         {_comparison_bar_chart(
@@ -789,6 +806,7 @@ def generate_html_dashboard(report, output_path="output/dashboards/regnskab_dash
             report["period_rows"],
             _period_label(periods, "period", "Perioden i år"),
             _period_label(periods, "period_previous", "Samme periode sidste år"),
+            uncertain,
         )}
 
         {break_even_section}

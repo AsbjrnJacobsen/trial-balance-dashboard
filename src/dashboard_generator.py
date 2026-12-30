@@ -216,7 +216,10 @@ def _difference(current, previous):
     return change, (change / abs(previous) if previous else None)
 
 
-def _change_text(current, previous, higher_is_good=True):
+def _change_text(current, previous, higher_is_good=True, uncertain=False):
+    if uncertain:
+        return "Usikkert"
+
     if current is None or previous is None:
         return "Ingen sammenligning"
 
@@ -244,15 +247,6 @@ def _comparison_value(mapped_data, name):
     return None
 
 
-def _get_change_percent(mapped_data, name):
-    item = _comparison_value(mapped_data, name)
-
-    if not item:
-        return None
-
-    return item.get("change_percent")
-
-
 def _write_title(sheet, title, subtitle):
     sheet["A1"] = title
     _style_title(sheet["A1"])
@@ -267,7 +261,7 @@ def _format_money_columns(sheet, min_row, min_col, max_col):
             cell.number_format = _money_format()
 
 
-def generate_dashboard(parsed_data, mapped_data, output_path="output/dashboards/regnskab_dashboard.xlsx"):
+def generate_dashboard(parsed_data, mapped_data, report, output_path="output/dashboards/regnskab_dashboard.xlsx"):
     output_file = Path(output_path)
     output_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -309,6 +303,11 @@ def generate_dashboard(parsed_data, mapped_data, output_path="output/dashboards/
         "Kort svar på: går virksomheden godt, og hvad bør ejeren kigge på først?"
     )
 
+    # Figures that failed a check are shown without judging them.
+    uncertain = report["validation"]["failed"]
+    customer_sheet["A3"] = report["validation"]["headline"]
+    customer_sheet["A3"].font = Font(bold=True)
+
     customer_sheet["A4"] = "Nøgletal"
     customer_sheet["B4"] = "Beløb"
     customer_sheet["C4"] = "Hvad betyder det?"
@@ -337,7 +336,7 @@ def generate_dashboard(parsed_data, mapped_data, output_path="output/dashboards/
         customer_sheet.cell(row=row, column=2).number_format = _money_format()
         customer_sheet.cell(row=row, column=3).alignment = Alignment(wrap_text=True, vertical="top")
 
-        if amount is None:
+        if amount is None or uncertain:
             row += 1
             continue
 
@@ -383,52 +382,16 @@ def generate_dashboard(parsed_data, mapped_data, output_path="output/dashboards/
     customer_sheet["A20"] = "Kort vurdering"
     _style_section(customer_sheet["A20"])
 
-    if result is None:
-        assessment = "Der mangler nok data til en sikker automatisk vurdering."
-    elif result > 0 and safety_margin is not None and safety_margin > 0 and equity is not None and equity < 0:
-        assessment = "Virksomheden har overskud og ligger over nulpunktet, men egenkapitalen er negativ. Det bør forklares eller undersøges."
-    elif result > 0 and safety_margin is not None and safety_margin > 0:
-        assessment = "Virksomheden har overskud og ligger over den beregnede nulpunktsomsætning."
-    elif result < 0:
-        assessment = "Virksomheden har underskud. Kig først på udvikling i omsætning og de største omkostninger."
-    else:
-        assessment = "Der mangler nok data til en sikker automatisk vurdering."
-
-    customer_sheet["A21"] = assessment
+    customer_sheet["A21"] = report["assessment"]
     customer_sheet["A21"].alignment = Alignment(wrap_text=True, vertical="top")
 
     customer_sheet["A23"] = "Vigtigste OBS-punkter"
     _style_section(customer_sheet["A23"])
 
-    quick_warnings = []
-
-    revenue_change = _get_change_percent(mapped_data, "Omsætning")
-    direct_cost_change = _get_change_percent(mapped_data, "Direkte omkostninger")
-
-    if result is not None and result > 0:
-        quick_warnings.append(("OK", "Virksomheden har overskud år til dato."))
-    elif result is not None and result < 0:
-        quick_warnings.append(("OBS", "Virksomheden har underskud år til dato."))
-
-    if safety_margin is not None and safety_margin > 0:
-        quick_warnings.append(("OK", "Omsætningen ligger over den beregnede nulpunktsomsætning."))
-    elif safety_margin is not None and safety_margin < 0:
-        quick_warnings.append(("OBS", "Omsætningen ligger under den beregnede nulpunktsomsætning."))
-
-    if equity is not None and equity < 0:
-        quick_warnings.append(("OBS", "Egenkapitalen er negativ og bør forklares."))
-
-    if revenue_change is not None and revenue_change < -0.10:
-        quick_warnings.append(("OBS", "Omsætningen er faldet mere end 10% sammenlignet med sidste år."))
-
-    if direct_cost_change is not None and direct_cost_change > 0.10:
-        quick_warnings.append(("OBS", "Direkte omkostninger er steget mere end 10% sammenlignet med sidste år."))
-
-    if not quick_warnings:
-        quick_warnings.append(("OK", "Der blev ikke fundet tydelige automatiske OBS-punkter."))
+    warnings = sorted(report["warnings"], key=lambda warning: warning["level"] != "OBS")
 
     row = 24
-    for status, text in quick_warnings[:5]:
+    for status, text in [(warning["level"], warning["message"]) for warning in warnings[:5]]:
         customer_sheet.cell(row=row, column=1).value = status
         customer_sheet.cell(row=row, column=2).value = text
 
@@ -556,7 +519,7 @@ def generate_dashboard(parsed_data, mapped_data, output_path="output/dashboards/
         change, change_percent = _difference(current, previous)
 
         higher_is_good = name != "Direkte omkostninger"
-        status = _change_text(current, previous, higher_is_good=higher_is_good)
+        status = _change_text(current, previous, higher_is_good=higher_is_good, uncertain=uncertain)
 
         color = _color_for_index(index)
         development_colors.append(color)
@@ -624,7 +587,7 @@ def generate_dashboard(parsed_data, mapped_data, output_path="output/dashboards/
         current = _round_money(current)
         previous = _round_money(previous)
         change, change_percent = _difference(current, previous)
-        status = _change_text(current, previous, higher_is_good=higher_is_good)
+        status = _change_text(current, previous, higher_is_good=higher_is_good, uncertain=uncertain)
 
         color = _color_for_index(index)
         period_colors.append(color)
@@ -691,7 +654,7 @@ def generate_dashboard(parsed_data, mapped_data, output_path="output/dashboards/
     break_even_rows = [
         ("Faktisk omsætning", revenue, "Den faktiske omsætning år til dato.", "2563EB"),
         ("Nulpunktsomsætning", break_even, "Ca. omsætning der kræves for at resultatet går i nul.", "F97316"),
-        ("Sikkerhedsmargin", safety_margin, "Hvor meget omsætningen ligger over/under nulpunktet.", "16A34A" if safety_margin and safety_margin > 0 else "DC2626"),
+        ("Sikkerhedsmargin", safety_margin, "Hvor meget omsætningen ligger over/under nulpunktet.", "6B7280" if uncertain else "16A34A" if safety_margin and safety_margin > 0 else "DC2626"),
     ]
 
     row = 5
@@ -769,7 +732,7 @@ def generate_dashboard(parsed_data, mapped_data, output_path="output/dashboards/
         current = _round_money(item.get("current_ytd"))
         previous = _round_money(item.get("previous_ytd"))
         change = _difference(current, previous)[0]
-        status = _change_text(current, previous, higher_is_good=False)
+        status = _change_text(current, previous, higher_is_good=False, uncertain=uncertain)
 
         color = _color_for_index(index)
         expense_colors.append(color)
@@ -881,42 +844,9 @@ def generate_dashboard(parsed_data, mapped_data, output_path="output/dashboards/
     for cell in warnings_sheet[4]:
         _style_header(cell)
 
-    warning_rows = []
-
-    revenue_change = _get_change_percent(mapped_data, "Omsætning")
-    direct_cost_change = _get_change_percent(mapped_data, "Direkte omkostninger")
-
-    if result is not None and result > 0:
-        warning_rows.append(["OK", "Resultat", "Virksomheden har overskud i perioden år til dato.", "Er resultatet som forventet?"])
-    elif result is not None and result < 0:
-        warning_rows.append(["OBS", "Resultat", "Virksomheden har underskud år til dato.", "Hvilke omkostninger eller fald i omsætning forklarer underskuddet?"])
-
-    if equity is not None and equity < 0:
-        warning_rows.append(["OBS", "Egenkapital", "Egenkapitalen er negativ.", "Skyldes det tidligere underskud, privat hævning, mellemregning eller noget andet?"])
-    elif equity is not None and equity > 0:
-        warning_rows.append(["OK", "Egenkapital", "Egenkapitalen er positiv.", "Er niveauet tilfredsstillende for virksomheden?"])
-
-    if safety_margin is not None and safety_margin > 0:
-        warning_rows.append(["OK", "Nulpunktsomsætning", "Omsætningen ligger over den beregnede nulpunktsomsætning.", "Hvor stor sikkerhedsmargin ønsker ejeren?"])
-    elif safety_margin is not None and safety_margin < 0:
-        warning_rows.append(["OBS", "Nulpunktsomsætning", "Omsætningen ligger under den beregnede nulpunktsomsætning.", "Hvor meget skal omsætningen øges eller omkostningerne sænkes?"])
-
-    if revenue_change is not None and revenue_change < -0.10:
-        warning_rows.append(["OBS", "Omsætning", "Omsætningen er faldet mere end 10% sammenlignet med sidste år.", "Er faldet forventet, sæsonbestemt eller et problem?"])
-    elif revenue_change is not None and revenue_change > 0.10:
-        warning_rows.append(["OK", "Omsætning", "Omsætningen er steget mere end 10% sammenlignet med sidste år.", "Skyldes stigningen flere kunder, højere priser eller større opgaver?"])
-
-    if direct_cost_change is not None and direct_cost_change > 0.10:
-        warning_rows.append(["OBS", "Direkte omkostninger", "Direkte omkostninger er steget mere end 10% sammenlignet med sidste år.", "Er materialer, fremmed arbejde eller vareforbrug steget?"])
-
-    if debt is not None and revenue and debt > revenue * 0.5:
-        warning_rows.append(["OBS", "Gæld", "Gælden er høj i forhold til omsætningen.", "Er gælden normal for virksomheden, eller bør den forklares?"])
-
-    if not warning_rows:
-        warning_rows.append(["OK", "Samlet vurdering", "Der blev ikke fundet tydelige automatiske OBS-punkter.", "Bogholderen bør stadig kontrollere tallene."])
-
     row = 5
-    for status, area, explanation, question in warning_rows:
+    for warning in warnings:
+        status, area, explanation, question = (warning[key] for key in ("level", "area", "message", "question"))
         warnings_sheet.cell(row=row, column=1).value = status
         warnings_sheet.cell(row=row, column=2).value = area
         warnings_sheet.cell(row=row, column=3).value = explanation

@@ -11,8 +11,18 @@ def normalize_name(text):
 
 
 def find_result(totals):
-    """The result after tax in the income statement. The equity has a row with the same name."""
-    return find_total([item for item in totals if item.get("block") != "passiver"], *AFTER_TAX_RESULT_NAMES)
+    """The result after tax in the income statement. The equity has a row with the same name.
+
+    A heading can be missing, so a row can be in the block above its own. But the assets always come
+    between the two. Without any row from there, nothing tells the two results apart."""
+    assets = [
+        item["row"] for item in totals
+        if item.get("block") == "aktiver" or normalize_name(item["name"]) == "aktiver i alt"
+    ]
+    if not assets:
+        return None
+
+    return find_total([item for item in totals if item["row"] < min(assets)], *AFTER_TAX_RESULT_NAMES)
 
 
 def find_total(totals, *search_texts):
