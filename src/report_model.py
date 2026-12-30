@@ -117,12 +117,13 @@ def _build_warnings(summary, mapped_data, validation_ok, problem):
     warnings = []
 
     if validation_ok is False:
-        warnings.append(_status(
+        # Nothing else can be said about figures that do not add up, good or bad.
+        return [_status(
             "OBS", "Datakvalitet",
             f"Et eller flere kontroltjek af tallene {problem}.",
             "Er saldobalancen eksporteret komplet og med totaler?",
-        ))
-    elif validation_ok is None:
+        )]
+    if validation_ok is None:
         warnings.append(_status(
             "OBS", "Datakvalitet",
             "Ikke alle kontroltjek af tallene kunne udføres.",
@@ -208,10 +209,6 @@ def _build_warnings(summary, mapped_data, validation_ok, problem):
             "Der blev ikke fundet tydelige automatiske OBS-punkter.",
             "Bogholderen bør stadig kontrollere tallene.",
         ))
-
-    if validation_ok is False:
-        # Good news cannot be trusted when the figures do not add up.
-        warnings = [warning for warning in warnings if warning["level"] != "OK"]
 
     return warnings
 

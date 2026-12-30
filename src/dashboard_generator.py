@@ -405,7 +405,7 @@ def generate_dashboard(parsed_data, mapped_data, report, output_path="output/das
     customer_sheet.cell(row=row + 1, column=1).value = "Bemærkning"
     _style_section(customer_sheet.cell(row=row + 1, column=1))
 
-    customer_sheet.cell(row=row + 2, column=1).value = "Automatisk MVP-fortolkning. Tallene bør kontrolleres af bogholderen."
+    customer_sheet.cell(row=row + 2, column=1).value = "Vurderingen er lavet automatisk. Bogholderen bør kontrollere tallene."
     customer_sheet.cell(row=row + 2, column=1).alignment = Alignment(wrap_text=True, vertical="top")
 
     # ------------------------------------------------------------------

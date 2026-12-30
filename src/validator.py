@@ -62,7 +62,9 @@ def _check_zero(value):
     ok = abs(value) <= TOLERANCE
     return _check(
         "Nulkontrol", ok,
-        "Eksportens nulkontrol er 0." if ok else f"Nulkontrol er {_fmt(value)} - burde være 0.",
+        "Eksportens nulkontrol er 0." if value == 0 else
+        f"Eksportens nulkontrol afviger {_fmt(abs(value))} fra 0. Op til {_fmt(TOLERANCE)} godtages som afrunding." if ok else
+        f"Nulkontrol er {_fmt(value)} - burde være 0.",
     )
 
 
@@ -71,20 +73,20 @@ def _check_balance(assets, debt, equity, liabilities, has_liabilities_row):
     amounts = {"Aktiver i alt": assets, "Gæld i alt": debt, "Egenkapital i alt": equity}
     if has_liabilities_row:
         amounts["Passiver i alt"] = liabilities
-    if None in amounts.values():
-        return _not_run("Balance", amounts)
-
-    expected = debt + equity
-    if abs(assets - expected) > TOLERANCE:
+    # A missing amount must not hide a difference between the others.
+    expected = None if None in (debt, equity) else debt + equity
+    if None not in (assets, expected) and abs(assets - expected) > TOLERANCE:
         return _check(
             "Balance", False,
             f"Aktiver ({_fmt(assets)}) matcher ikke gæld + egenkapital ({_fmt(expected)}).",
         )
-    if liabilities is not None and abs(liabilities - assets) > TOLERANCE:
+    if None not in (assets, liabilities) and abs(liabilities - assets) > TOLERANCE:
         return _check(
             "Balance", False,
             f"Passiver ({_fmt(liabilities)}) matcher ikke aktiver ({_fmt(assets)}).",
         )
+    if None in amounts.values():
+        return _not_run("Balance", amounts)
     return _check("Balance", True, "Aktiver = gæld + egenkapital.")
 
 

@@ -70,8 +70,28 @@ def detect_sign_convention(parsed_data):
     return found[0]
 
 
+def _restore_blocks(parsed_data):
+    """Give the rows of the balance sheet their block when the AKTIVER heading is missing.
+
+    The parser reads the block from the headings. Without this one, every asset
+    would count as part of the result.
+    """
+    totals = parsed_data.get("totals", [])
+    assets = _find_total(totals, "aktiver i alt")
+    result = find_result(totals) or _find_total(totals, "resultat før skat")
+    if assets is None or result is None or assets.get("block") == "aktiver":
+        return parsed_data
+
+    def restored(row):
+        if row["row"] <= result["row"]:
+            return row
+        return {**row, "block": "aktiver" if row["row"] <= assets["row"] else "passiver"}
+
+    return {**parsed_data, **{key: [restored(row) for row in parsed_data.get(key, [])] for key in ("accounts", "totals")}}
+
+
 def _asset_test(totals):
-    """Return a function that tells whether a row is an asset, also when a heading is missing."""
+    """Return a function that tells whether a row is an asset."""
     assets = _find_total(totals, "aktiver i alt")
     if assets is None:
         # Without the PASSIVER heading too, a negative equity would be shown as a positive one.
@@ -79,16 +99,13 @@ def _asset_test(totals):
             "Fortegnene kan ikke afgøres, fordi rækken 'AKTIVER I ALT' mangler. "
             "Så kan det ikke ses, hvor aktiverne slutter."
         )
-    if assets.get("block") == "aktiver":
-        return lambda row: row.get("block") == "aktiver" and row["row"] <= assets["row"]
-
-    result = find_result(totals) or _find_total(totals, "resultat før skat")
-    if result is None:
+    if assets.get("block") != "aktiver":
         raise UnsupportedFormatError(
             "Fortegnene kan ikke afgøres, fordi både overskriften 'AKTIVER' og resultatet mangler. "
             "Så kan det ikke ses, hvor resultatopgørelsen slutter."
         )
-    return lambda row: result["row"] < row["row"] <= assets["row"]
+    # The PASSIVER heading can be missing too, so the total ends the block.
+    return lambda row: row.get("block") == "aktiver" and row["row"] <= assets["row"]
 
 
 def _copy_with_factor(row, factor):
@@ -117,6 +134,8 @@ def normalize_parsed_data(parsed_data):
             "sektioner og totaler - en flad kontoliste kan ikke tolkes sikkert."
         )
 
+    parsed_data = _restore_blocks(parsed_data)
+    totals = parsed_data.get("totals", [])
     convention, reason = detect_sign_convention(parsed_data)
 
     if convention == CONVENTION_NATURAL:

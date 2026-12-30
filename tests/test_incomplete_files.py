@@ -653,3 +653,74 @@ def test_a_missing_total_never_changes_another_figure(column, parsed_grouped, re
         generate_html_dashboard(report, tmp_path / "dashboard.html")
         if column.endswith("ytd"):  # the slowest step
             generate_dashboard(normalized, mapped, report, tmp_path / "dashboard.xlsx")
+
+
+def test_no_figure_is_called_good_or_bad_when_a_check_fails(run_edited):
+    # Without its minus sign the equity is read as negative, and the balance no longer adds up.
+    def edit(rows):
+        rows["EGENKAPITAL I ALT"][YTD].value = abs(rows["EGENKAPITAL I ALT"][YTD].value)
+
+    exit_code, html, workbook = run_edited(edit)
+    cells = [str(cell.value) for sheet in workbook for row in sheet.iter_rows() for cell in row if cell.value]
+
+    assert exit_code == 2
+    assert "matcher ikke gæld + egenkapital" in html
+    for text in (html, " ".join(cells)):
+        assert "Egenkapitalen er negativ" not in text
+        assert "Virksomheden har underskud" not in text
+        assert "ligger under den beregnede nulpunktsomsætning" not in text
+
+
+@pytest.mark.parametrize("headings", [("AKTIVER",), ("AKTIVER", "PASSIVER")])
+def test_a_missing_heading_does_not_put_the_assets_in_the_result(run_edited, headings):
+    # Every amount is right, so every check must pass.
+    exit_code, html, _ = run_edited(lambda rows: [_clear(rows[name]) for name in headings])
+
+    assert exit_code == 0
+    assert _card(html, "Egenkapital") == _card(run_edited(lambda rows: None)[1], "Egenkapital")
+
+
+def test_an_empty_liabilities_total_does_not_hide_that_the_balance_is_wrong(run_edited):
+    def edit(rows):
+        rows["PASSIVER I ALT"][YTD].value = None
+        rows["GÆLD I ALT"][YTD].value *= 2
+
+    exit_code, html, _ = run_edited(edit)
+
+    assert exit_code == 2
+    assert "matcher ikke gæld + egenkapital" in html
+
+
+def test_the_zero_check_does_not_call_a_small_difference_zero(run_edited, capsys):
+    def edit(rows):
+        rows["Nulkontrol"][YTD].value = 0.75
+
+    exit_code, _, _ = run_edited(edit)
+    text = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "nulkontrol er 0." not in text
+    assert "nulkontrol afviger 0.75 kr. fra 0" in text
+
+
+@pytest.mark.parametrize("before_row", ["Resultat før afskrivninger", "Resultat før skat"])
+def test_a_total_of_other_totals_is_not_a_cost_group_of_its_own(tmp_path, before_row):
+    # "Omkostninger i alt" adds up groups that are already in the list. Counted too, every cost appears twice.
+    def groups(add):
+        source = write_grouped(tmp_path / f"extra_{add}.xlsx")
+        workbook = load_workbook(source)
+        sheet = workbook.active
+        rows = [row for row in sheet.iter_rows() if row[1].value]
+        end = next(row[0].row for row in rows if row[1].value == before_row)
+        revenue = next(row[0].row for row in rows if row[1].value == "Omsætning i alt")
+        totals = [row for row in rows if revenue < row[0].row < end and str(row[1].value).endswith("i alt")]
+        amounts = [round(sum(row[column].value or 0 for row in totals), 2) for column in range(2, 6)]
+        if add:
+            sheet.insert_rows(end)
+            for column, value in enumerate(["Omkostninger i alt", *amounts], start=2):
+                sheet.cell(end, column).value = value
+            workbook.save(source)
+        summary = build_financial_summary(normalize_parsed_data(parse_excel_file(source)))
+        return summary["expense_groups"], summary["other_income_groups"]
+
+    assert groups(add=True) == groups(add=False)

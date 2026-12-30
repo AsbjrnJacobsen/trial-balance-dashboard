@@ -17,6 +17,8 @@ from lookup import (
     normalize_name as _normalize,
 )
 
+TOLERANCE = 1.0  # kr. - the same rounding noise as in the validator
+
 RESULT_ROW_NAMES = {
     "dækningsbidrag",
     "resultat før afskrivninger",
@@ -79,8 +81,22 @@ def _is_result_block(row, result_row_no):
     return result_row_no is not None and row.get("row", 0) <= result_row_no
 
 
-def _collect_groups(totals, revenue_total, result_total):
+def _adds_up_groups(amount, groups):
+    """True if the amount is the sum of the last one or more groups."""
+    running = 0.0
+    for group in reversed(groups):
+        running += group["signed_current"] or 0.0
+        if abs(running - amount) <= TOLERANCE:
+            return True
+    return False
+
+
+def _collect_groups(totals, accounts, revenue_total, result_total):
     """Find every group in the income statement between revenue and result.
+
+    A row such as "Omkostninger i alt" can add up groups that are already in the
+    list. It has no accounts of its own above it and is left out, or its costs
+    would be shown twice.
 
     Returns (cost groups, other income groups) with signed amounts (costs are
     negative) and amounts for display (a cost is positive in a cost group).
@@ -93,9 +109,14 @@ def _collect_groups(totals, revenue_total, result_total):
 
     expenses = []
     other_income = []
+    groups = []
+    account_rows = [account.get("row", 0) for account in accounts]
+    previous_total_row = start_row
 
     for item in totals:
         name = _normalize(item["name"])
+        rows_above = range(previous_total_row, item.get("row", 0))
+        previous_total_row = item.get("row", 0)
 
         if name in RESULT_ROW_NAMES:
             continue
@@ -115,6 +136,9 @@ def _collect_groups(totals, revenue_total, result_total):
         if all(item.get(key) is None for key in ("current_ytd", "previous_ytd", "current_period", "previous_period")):
             continue
 
+        if current and not any(row in rows_above for row in account_rows) and _adds_up_groups(current, groups):
+            continue
+
         display_name = str(item["name"]).strip()
         if display_name.lower().endswith(" i alt"):
             display_name = display_name[: -len(" i alt")].strip()
@@ -126,6 +150,7 @@ def _collect_groups(totals, revenue_total, result_total):
         for key in ("current_ytd", "previous_ytd", "current_period", "previous_period"):
             group[key] = _cost(item.get(key)) if is_cost else item.get(key)
 
+        groups.append(group)
         if is_cost:
             expenses.append(group)
         else:
@@ -204,7 +229,7 @@ def build_financial_summary(normalized_data):
 
     # The result before tax can still mark where the cost groups end.
     last_result_row = result_total or _find_total(totals, "resultat før skat")
-    expense_groups, other_income_groups = _collect_groups(totals, revenue_total, last_result_row)
+    expense_groups, other_income_groups = _collect_groups(totals, accounts, revenue_total, last_result_row)
 
     assets_current = _value(assets_total)
     equity_current = _value(equity_total)

@@ -747,11 +747,11 @@ def generate_html_dashboard(report, output_path="output/dashboards/regnskab_dash
 
     balance_section = ""
     if report.get("balance_rows"):
-        balance_section = _single_bar_chart("Balance", report["balance_rows"])
+        balance_section = _single_bar_chart("Balance", report["balance_rows"], uncertain)
 
     expense_section = ""
     if report.get("expense_groups"):
-        expense_section = _single_bar_chart("Omkostninger", _expense_rows(report))
+        expense_section = _single_bar_chart("Omkostninger", _expense_rows(report), uncertain)
 
     html_content = f"""<!doctype html>
 <html lang="da">
