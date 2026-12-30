@@ -7,9 +7,9 @@ and the dashboard must say so clearly instead of guessing.
 """
 
 from lookup import (
-    AFTER_TAX_RESULT_NAMES,
     DIRECT_COST_TOTAL_NAMES,
     REVENUE_TOTAL_NAMES,
+    find_result,
     find_total as _find_total,
 )
 
@@ -50,7 +50,7 @@ def validate_normalized_data(normalized):
         _check_gross_profit(
             total(*REVENUE_TOTAL_NAMES), total(*DIRECT_COST_TOTAL_NAMES), total("dækningsbidrag")
         ),
-        _check_result(total(*AFTER_TAX_RESULT_NAMES), accounts),
+        _check_result((find_result(totals) or {}).get("current_ytd"), accounts),
     ]
 
 

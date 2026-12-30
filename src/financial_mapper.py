@@ -10,9 +10,9 @@ works for businesses with other group names.
 """
 
 from lookup import (
-    AFTER_TAX_RESULT_NAMES,
     DIRECT_COST_TOTAL_NAMES,
     REVENUE_TOTAL_NAMES,
+    find_result,
     find_total as _find_total,
     normalize_name as _normalize,
 )
@@ -112,6 +112,8 @@ def _collect_groups(totals, revenue_total, result_total):
 
         current = item.get("current_ytd")
         previous = item.get("previous_ytd")
+        if all(item.get(key) is None for key in ("current_ytd", "previous_ytd", "current_period", "previous_period")):
+            continue
 
         display_name = str(item["name"]).strip()
         if display_name.lower().endswith(" i alt"):
@@ -180,7 +182,7 @@ def build_financial_summary(normalized_data):
     revenue_total = _find_total(totals, *REVENUE_TOTAL_NAMES)
     direct_total = _find_total(totals, *DIRECT_COST_TOTAL_NAMES)
     gross_total = _find_total(totals, "dækningsbidrag")
-    result_total = _find_total(totals, *AFTER_TAX_RESULT_NAMES)
+    result_total = find_result(totals)
     assets_total = _find_total(totals, "aktiver i alt")
     equity_total = _find_total(totals, "egenkapital i alt")
     debt_total = _find_total(totals, "gæld i alt")

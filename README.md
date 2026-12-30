@@ -40,6 +40,7 @@ flowchart LR
 
 - Columns are found from the header rows, not from fixed positions. A file
   without a recognised header row or without year-to-date columns is rejected.
+  So is an amount stored as text that is not in Danish format (1.234,50).
 - The signs are read from the revenue and liabilities totals. If they are
   missing or disagree, the file is rejected.
 - Cost groups come from the file's own "... i alt" (total) rows. There is no
@@ -91,7 +92,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-Last run: 82 passed (Windows, Python 3.12).
+Last run: 88 passed (Windows, Python 3.12).
 
 - No spreadsheet is stored in the repository. The tests generate their files in
   a temporary folder from made-up amounts in `tools/sample_trial_balance.py`.
@@ -99,8 +100,8 @@ Last run: 82 passed (Windows, Python 3.12).
   written out in `tests/expected.py`, so you can check the arithmetic.
 - The tests also cover corrupt files, an empty sheet, a missing file, a flat
   list, and totals that do not add up.
-- One test blanks each total in the file in turn, and checks that every other
-  figure is either unchanged or shown as missing.
+- One test blanks each total in turn, after the file has been read, and checks
+  that every other figure is either unchanged or shown as missing.
 
 A GitHub Actions workflow is set up to run the tests and the demo on Python
 3.11-3.13. It has not run on GitHub yet; the same steps pass locally on 3.12.

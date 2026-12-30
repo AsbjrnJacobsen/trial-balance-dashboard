@@ -55,19 +55,14 @@ def _as_number(value):
         return float(value)
 
     if isinstance(value, str):
-        cleaned = (
-            value
-            .replace("\xa0", "")
-            .replace(" ", "")
-            .replace(".", "")
-            .replace(",", ".")
-            .strip()
-        )
+        cleaned = "".join(value.split())
+        if re.fullmatch(r"-?(\d+|\d{1,3}(\.\d{3})+)(,\d+)?", cleaned):
+            return float(cleaned.replace(".", "").replace(",", "."))
 
-        try:
-            return float(cleaned)
-        except ValueError:
-            return None
+        # Looks like a number but is not a Danish one: "1234.50" would become 123,450.
+        # NaN makes _row_amounts refuse the file.
+        if re.fullmatch(r"[-+.,\d]*\d[-+.,\d]*|[-+]?(nan|inf|infinity)", cleaned, re.IGNORECASE):
+            return math.nan
 
     return None
 
@@ -177,14 +172,8 @@ def _map_columns(group_row, header_row):
         else:
             continue
 
-        if current_group and "år til dato" in current_group:
-            scope = "ytd"
-        elif current_group and "perioden" in current_group:
-            scope = "period"
-        else:
-            # Without a group row: the first occurrence per side is the period,
-            # the second is year to date.
-            scope = "period" if f"{side}_period" not in columns else "ytd"
+        # Only columns that say so are year to date. A second pair could be another quarter.
+        scope = "ytd" if "år til dato" in f"{current_group} {normalized}" else "period"
 
         role = f"{side}_{scope}"
         if role not in columns:
@@ -284,6 +273,17 @@ def parse_excel_file(file_path):
         account_no = _account_number(values[0]) if len(values) > 0 else None
         account_name = _clean_text(values[1]) if len(values) > 1 else None
 
+        if not account_no and account_name and amount_values and not _is_total_row(account_name):
+            # An account must not disappear because its number is unusual.
+            number = _clean_text(values[0]) or ""
+            if number.isdecimal():
+                account_no = number
+            elif re.search(r"\d", number) and not number.startswith("-"):
+                raise UnreadableFileError(
+                    f"Række {row_index} har beløb, men kontonummeret '{number}' kan ikke læses. "
+                    "Ret cellen, og prøv igen."
+                )
+
         # 1. Account rows first - account names can contain words such as
         #    "resultat", so total-row detection must not run before this. An
         #    account without amounts is kept, so the validator can see the gap.
@@ -302,8 +302,8 @@ def parse_excel_file(file_path):
             })
             continue
 
-        # 2. Total rows.
-        if row_label and amount_values and _is_total_row(row_label):
+        # 2. Total rows. One without amounts is kept too, so the validator can see the gap.
+        if row_label and (amount_values or columns) and _is_total_row(row_label):
             totals.append({
                 "row": row_index,
                 "section": current_section,

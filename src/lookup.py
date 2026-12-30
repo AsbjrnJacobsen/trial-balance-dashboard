@@ -10,6 +10,11 @@ def normalize_name(text):
     return " ".join(str(text or "").lower().split())
 
 
+def find_result(totals):
+    """The result after tax in the income statement. The equity has a row with the same name."""
+    return find_total([item for item in totals if item.get("block") != "passiver"], *AFTER_TAX_RESULT_NAMES)
+
+
 def find_total(totals, *search_texts):
     """Find a total row by its full name.
 

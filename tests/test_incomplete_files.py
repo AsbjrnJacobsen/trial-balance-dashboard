@@ -254,6 +254,77 @@ def test_gross_profit_in_the_file_is_used_without_direct_costs(run_edited):
     assert _card(html, "Nulpunktsomsætning") == "1.053.088 kr."
 
 
+def _amounts_as_text(style):
+    def edit(rows):
+        for row in rows.values():
+            for cell in row[2:6]:
+                if isinstance(cell.value, (int, float)):
+                    cell.value = style(cell.value)
+
+    return edit
+
+
+def test_amounts_stored_as_danish_text_give_the_same_figures(run_edited):
+    danish = _amounts_as_text(lambda v: f"{v:,.2f}".translate(str.maketrans(",.", ".,")))
+
+    exit_code, html, _ = run_edited(danish)
+
+    assert exit_code == 0
+    assert (exit_code, html) == run_edited(lambda rows: None)[:2]
+
+
+def test_amounts_with_a_decimal_point_are_not_read_100_times_too_large(edited_file, tmp_path, capsys):
+    source = edited_file(_amounts_as_text(lambda v: f"{v:.2f}"))
+
+    assert run([str(source), "--output-dir", str(tmp_path / "out")]) == 1
+
+    assert "Ugyldigt beløb '-300000.00'" in capsys.readouterr().err
+
+
+def test_a_second_pair_of_columns_is_not_taken_for_year_to_date(edited_file, tmp_path, capsys):
+    def edit(rows):
+        sheet = rows["Navn"][0].parent
+        sheet["C5"].value = sheet["E5"].value = None  # "Perioden" and "År til dato"
+
+    assert run([str(edited_file(edit)), "--output-dir", str(tmp_path / "out")]) == 1
+
+    assert "År til dato" in capsys.readouterr().err
+
+
+def test_liabilities_total_without_any_amounts_is_still_a_missing_total(run_edited):
+    def edit(rows):
+        for cell in rows["PASSIVER I ALT"][2:6]:
+            cell.value = None
+
+    exit_code, html, _ = run_edited(edit)
+
+    assert exit_code == 2
+    assert "Ikke udført - beløb mangler for &#x27;Passiver i alt&#x27;" in html
+
+
+def test_result_in_the_equity_is_not_used_as_the_result_of_the_year(run_edited):
+    # "Periodens resultat efter skat" under equity has the same amount, so the check passed.
+    exit_code, html, _ = run_edited(lambda rows: _clear(rows["RESULTAT EFTER SKAT"]))
+
+    assert exit_code == 2
+    assert "beløb mangler for &#x27;Resultat efter skat&#x27;" in html
+
+
+def test_an_account_with_a_short_number_does_not_disappear(edited_file, tmp_path, capsys):
+    def renumber(number):
+        def edit(rows):
+            rows["Debitorer"][0].value = number
+
+        return run([str(edited_file(edit)), "--output-dir", str(tmp_path / "out")])
+
+    assert renumber(42) == 0
+    workbook = load_workbook(tmp_path / "out" / "dashboards" / "regnskab_dashboard.xlsx")
+    assert any("Debitorer" in row for row in workbook["Kontolinjer"].iter_rows(values_only=True))
+
+    assert renumber("43-A") == 1  # not a number, so it is refused instead of left out
+    assert "kontonummeret '43-A'" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("text", ["NaN", "inf"])
 def test_amount_that_is_not_a_finite_number_is_rejected(text, edited_file, tmp_path, capsys):
     def edit(rows):

@@ -113,7 +113,7 @@ def normalize_parsed_data(parsed_data):
     """
     totals = parsed_data.get("totals", [])
 
-    if not totals:
+    if all(row.get(key) is None for row in totals for key in VALUE_KEYS):
         raise UnsupportedFormatError(
             "Saldobalancen indeholder ingen totalrækker (fx 'Omsætning i alt', "
             "'RESULTAT EFTER SKAT'). Eksportér en GRUPPERET saldobalance med "
