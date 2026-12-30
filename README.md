@@ -112,8 +112,7 @@ Last run: 126 passed (Python 3.12 on Windows, 3.11 and 3.13 on Linux).
 - One test blanks each total in turn, after the file has been read, and checks
   that every other figure is either unchanged or shown as missing.
 
-A GitHub Actions workflow is set up to run the tests and the demo on Python
-3.11-3.13. It has not run on GitHub yet.
+GitHub Actions runs the tests and the demo on Python 3.11-3.13 for every change.
 
 ## Known limitations
 
