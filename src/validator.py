@@ -62,7 +62,7 @@ def _check_zero(value):
     ok = abs(value) <= TOLERANCE
     return _check(
         "Nulkontrol", ok,
-        "Eksportens nulkontrol er 0." if value == 0 else
+        "Eksportens nulkontrol er 0." if round(value, 2) == 0 else
         f"Eksportens nulkontrol afviger {_fmt(abs(value))} fra 0. Op til {_fmt(TOLERANCE)} godtages som afrunding." if ok else
         f"Nulkontrol er {_fmt(value)} - burde være 0.",
     )
@@ -84,6 +84,11 @@ def _check_balance(assets, debt, equity, liabilities, has_liabilities_row):
         return _check(
             "Balance", False,
             f"Passiver ({_fmt(liabilities)}) matcher ikke aktiver ({_fmt(assets)}).",
+        )
+    if None not in (liabilities, expected) and abs(liabilities - expected) > TOLERANCE:
+        return _check(
+            "Balance", False,
+            f"Passiver ({_fmt(liabilities)}) matcher ikke gæld + egenkapital ({_fmt(expected)}).",
         )
     if None in amounts.values():
         return _not_run("Balance", amounts)

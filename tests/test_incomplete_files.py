@@ -703,6 +703,15 @@ def test_the_zero_check_does_not_call_a_small_difference_zero(run_edited, capsys
     assert "nulkontrol afviger 0.75 kr. fra 0" in text
 
 
+def test_the_zero_check_does_not_report_a_difference_of_zero(run_edited, capsys):
+    def edit(rows):
+        rows["Nulkontrol"][YTD].value = 0.004  # less than one øre, as Excel can store it
+
+    run_edited(edit)
+
+    assert "nulkontrol er 0." in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("before_row", ["Resultat før afskrivninger", "Resultat før skat"])
 def test_a_total_of_other_totals_is_not_a_cost_group_of_its_own(tmp_path, before_row):
     # "Omkostninger i alt" adds up groups that are already in the list. Counted too, every cost appears twice.
@@ -724,3 +733,53 @@ def test_a_total_of_other_totals_is_not_a_cost_group_of_its_own(tmp_path, before
         return summary["expense_groups"], summary["other_income_groups"]
 
     assert groups(add=True) == groups(add=False)
+
+
+def _totals_only(*rows):
+    """The cost groups in a file that lists totals and no accounts. Amounts: this year and last year."""
+    amounts = [("Omsætning i alt", 1000, 1000), *rows, ("RESULTAT EFTER SKAT", 1, 1), ("AKTIVER I ALT", 1, 1)]
+    totals = [
+        {"row": number, "name": name, "block": "aktiver" if name.startswith("AKTIVER") else "resultat",
+         "current_ytd": current, "previous_ytd": previous, "current_period": None, "previous_period": None}
+        for number, (name, current, previous) in enumerate(amounts, start=1)
+    ]
+    summary = build_financial_summary({"totals": totals, "accounts": []})
+    return sorted(group["name"] for group in summary["expense_groups"])
+
+
+@pytest.mark.parametrize("rows, expected_groups", [
+    # The same amount this year by chance. Last year shows that rent is not a total of the wages.
+    ([("Løn i alt", -100, -80), ("Husleje i alt", -100, -120)], ["Husleje", "Løn"]),
+    # The cost total skips the interest income between the two groups.
+    ([("Løn i alt", -100, -80), ("Renteindtægter i alt", 10, 5), ("Husleje i alt", -50, -40),
+      ("Omkostninger i alt", -150, -120)], ["Husleje", "Løn"]),
+    # Nothing this year, but last year would be shown twice.
+    ([("Løn i alt", 0, -80), ("Husleje i alt", 0, -40), ("Omkostninger i alt", 0, -120)], ["Husleje", "Løn"]),
+])
+def test_only_a_total_of_the_groups_above_it_is_left_out(rows, expected_groups):
+    assert _totals_only(*rows) == expected_groups
+
+
+def test_a_missing_asset_amount_does_not_hide_that_the_balance_is_wrong(run_edited):
+    def edit(rows):
+        rows["AKTIVER I ALT"][YTD].value = None
+        rows["GÆLD I ALT"][YTD].value *= 2
+
+    exit_code, html, _ = run_edited(edit)
+
+    assert exit_code == 2
+    assert "matcher ikke gæld + egenkapital" in html
+
+
+def test_assets_without_a_heading_and_a_total_are_not_counted_in_the_result():
+    # Natural signs. Nothing tells where the result ends, so the check must not give a figure.
+    def row(number, name, amount, block="resultat"):
+        return {"row": number, "name": name, "account_no": str(number), "block": block, "current_ytd": amount,
+                "previous_ytd": None, "current_period": None, "previous_period": None}
+
+    normalized = normalize_parsed_data({
+        "totals": [row(2, "Omsætning i alt", 100), row(5, "RESULTAT EFTER SKAT", 60)],
+        "accounts": [row(1, "Salg", 100), row(3, "Løn", -40), row(6, "Bank", 20)],
+    })
+    check = validate_normalized_data(normalized)[3]
+    assert (check["name"], check["ok"]) == ("Resultat-efterregning", None)

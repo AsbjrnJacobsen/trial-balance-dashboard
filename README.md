@@ -56,8 +56,8 @@ flowchart LR
   missing or disagree, the file is rejected. So is one where it cannot be seen
   where the assets start and end.
 - Cost groups come from the file's own "... i alt" (total) rows. There is no
-  hard-coded chart of accounts. A total that only adds up other totals is left
-  out, so no cost is shown twice.
+  hard-coded chart of accounts. A total that adds up the groups right above it
+  is left out, so their costs are not shown twice.
 - The checks are: the zero check saved in the file is 0, assets = debt + equity
   (and the liabilities total, if the file has that row), gross profit =
   revenue - direct costs, and result = sum of all result accounts. Only the
@@ -104,7 +104,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-Last run: 133 passed (Python 3.12 on Windows, 3.11 and 3.13 on Linux).
+Last run: 139 passed (Python 3.12 on Windows, 3.11 and 3.13 on Linux).
 
 - No spreadsheet is stored in the repository. The tests generate their files in
   a temporary folder from made-up amounts in `tools/sample_trial_balance.py`.

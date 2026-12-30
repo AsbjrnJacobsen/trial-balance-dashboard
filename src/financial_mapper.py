@@ -81,12 +81,21 @@ def _is_result_block(row, result_row_no):
     return result_row_no is not None and row.get("row", 0) <= result_row_no
 
 
-def _adds_up_groups(amount, groups):
-    """True if the amount is the sum of the last one or more groups."""
-    running = 0.0
-    for group in reversed(groups):
-        running += group["signed_current"] or 0.0
-        if abs(running - amount) <= TOLERANCE:
+AMOUNT_KEYS = ("current_ytd", "previous_ytd", "current_period", "previous_period")
+
+
+def _adds_up_groups(item, groups):
+    """True if the row is the sum of the last one or more groups in every column.
+
+    One column is not enough: two groups can have the same amount by chance. A
+    column where a group has no amount says nothing.
+    """
+    for count in range(1, len(groups) + 1):
+        columns = [
+            (item.get(key), [group[key] for group in groups[-count:]]) for key in AMOUNT_KEYS
+        ]
+        columns = [(total, parts) for total, parts in columns if total is not None and None not in parts]
+        if any(total for total, _ in columns) and all(abs(sum(parts) - total) <= TOLERANCE for total, parts in columns):
             return True
     return False
 
@@ -133,10 +142,7 @@ def _collect_groups(totals, accounts, revenue_total, result_total):
 
         current = item.get("current_ytd")
         previous = item.get("previous_ytd")
-        if all(item.get(key) is None for key in ("current_ytd", "previous_ytd", "current_period", "previous_period")):
-            continue
-
-        if current and not any(row in rows_above for row in account_rows) and _adds_up_groups(current, groups):
+        if all(item.get(key) is None for key in AMOUNT_KEYS):
             continue
 
         display_name = str(item["name"]).strip()
@@ -146,11 +152,18 @@ def _collect_groups(totals, accounts, revenue_total, result_total):
         # Negative contribution = cost, positive = income (e.g. interest income).
         is_cost = (current or 0) < 0 or (not current and (previous or 0) <= 0)
 
+        # A total of the costs can skip an income group in between.
+        same_kind = [row for row, cost in groups if cost == is_cost]
+        if not any(row in rows_above for row in account_rows) and (
+            _adds_up_groups(item, [row for row, _ in groups]) or _adds_up_groups(item, same_kind)
+        ):
+            continue
+        groups.append((item, is_cost))
+
         group = {"name": display_name, "signed_current": current, "signed_previous": previous}
-        for key in ("current_ytd", "previous_ytd", "current_period", "previous_period"):
+        for key in AMOUNT_KEYS:
             group[key] = _cost(item.get(key)) if is_cost else item.get(key)
 
-        groups.append(group)
         if is_cost:
             expenses.append(group)
         else:
